@@ -248,5 +248,21 @@ pub fn enable(units: &[RemappingUnit], ept: &Ept) -> Result<(), VtdError> {
             unit.register_base
         );
     }
+    place_dma_canary();
     Ok(())
+}
+
+/// DMA の保護を外から確かめるための値（起動テストの check_dma_blocked）
+pub const DMA_CANARY_VALUE: u32 = 0x5afe_d00d;
+
+/// HV のヒープに DMA_CANARY_VALUE で埋めたページを置き、アドレスをログに出す。
+/// 管理 VM のデバイスがこのページを DMA で読めて値が一致したら、保護が効いていない
+fn place_dma_canary() {
+    let page = alloc_zeroed_page();
+    let words = unsafe { core::slice::from_raw_parts_mut(page as *mut u32, 1024) };
+    words.fill(DMA_CANARY_VALUE);
+    println!(
+        "[vtd] DMA canary at {:#x} (value {:#x})",
+        page, DMA_CANARY_VALUE
+    );
 }

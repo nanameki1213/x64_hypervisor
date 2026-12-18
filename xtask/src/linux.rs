@@ -206,6 +206,7 @@ fn build_initramfs(module: &[u8]) -> Result<Vec<u8>, DynError> {
         .into());
     }
     let init = fs::read(project_root().join("linux/init"))?;
+    let edu_dma_test = fs::read(project_root().join("linux/edu-dma-test"))?;
 
     let mut cpio = Cpio::default();
     for dir in ["bin", "dev", "lib", "proc", "sys", "tmp"] {
@@ -217,6 +218,7 @@ fn build_initramfs(module: &[u8]) -> Result<Vec<u8>, DynError> {
     cpio.symlink("bin/sh", "busybox");
     cpio.file("init", 0o755, &init);
     cpio.file("lib/x64hv.ko", 0o644, module);
+    cpio.file("bin/edu-dma-test", 0o755, &edu_dma_test);
     eprintln!("initramfs: busybox from {}", busybox_path.display());
     Ok(cpio.finish())
 }
