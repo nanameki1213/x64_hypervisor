@@ -114,6 +114,10 @@ const FAILURE_MARKERS: [&str; 3] = [
 const GUEST_OK_MARKER: &str = "[guest] initramfs ok";
 /// 管理 VM の initramfs が出す、オンラインの CPU 数の行（linux/init と一致させる）
 const GUEST_CPUS_PREFIX: &str = "[guest] online CPUs: ";
+/// 管理 VM が AHCI のディスク（ESP）から読めたバイト数（linux/init が出す）
+const GUEST_DISK_PREFIX: &str = "[guest] read from sda: ";
+/// linux/init が sda から読むバイト数（4KiB × 256）
+const GUEST_DISK_READ_BYTES: u64 = 1 << 20;
 /// 起動テストを即座に失敗させる管理 VM のコンソールの文字列
 const GUEST_FAILURE_MARKERS: [&str; 1] = ["Kernel panic"];
 const DEFAULT_TEST_TIMEOUT_SECS: u64 = 60;
@@ -449,7 +453,8 @@ fn test() -> Result<(), DynError> {
         let guest = String::from_utf8_lossy(&fs::read(&guest_log).unwrap_or_default()).into_owned();
         check_hv_memory_hidden(&log, &guest)?;
         check_all_cpus_in_guest(&log, &guest)?;
-        check_hv_serial_hidden(&guest)
+        check_hv_serial_hidden(&guest)?;
+        check_disk_read(&guest)
     });
 
     match result {
@@ -596,6 +601,32 @@ fn check_poweroff(child: &mut std::process::Child) -> Result<(), String> {
         return Err("QEMU exited, but the management VM did not report power down".into());
     }
     eprintln!("管理 VM の poweroff で QEMU が終了することを確認しました");
+    Ok(())
+}
+
+/// 管理 VM がディスク（AHCI につながった ESP）から読めたか確かめる。
+/// パススルーしたデバイスの DMA と割り込み（MSI）が管理 VM で動くことの確認になる
+fn check_disk_read(guest_log: &str) -> Result<(), String> {
+    let bytes: u64 = guest_log
+        .lines()
+        .find_map(|l| {
+            l.strip_prefix(GUEST_DISK_PREFIX)?
+                .strip_suffix(" bytes")?
+                .trim()
+                .parse()
+                .ok()
+        })
+        .ok_or("the management VM did not report reading from the disk")?;
+    if bytes != GUEST_DISK_READ_BYTES {
+        return Err(format!(
+            "the management VM read {} bytes from sda, expected {}",
+            bytes, GUEST_DISK_READ_BYTES
+        ));
+    }
+    eprintln!(
+        "管理 VM がディスク（sda）から {} バイト読めることを確認しました",
+        bytes
+    );
     Ok(())
 }
 

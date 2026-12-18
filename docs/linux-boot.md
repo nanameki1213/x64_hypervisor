@@ -76,7 +76,7 @@ Linux x86 boot protocol（`Documentation/arch/x86/boot.rst`）の **64bit エン
 
 - **カーネル**: kernel.org の longterm（`xtask/src/linux.rs` の `LINUX_VERSION`、SHA-256 で検証）
   - `make allnoconfig` に `linux/mgmt-vm.config` を重ねる。依存関係が満たされずに無視された設定があればエラーにする
-  - シリアルコンソール、initramfs、ACPI、PCI だけを有効にした最小構成。KASLR は使わない
+  - シリアルコンソール、initramfs、ACPI、PCI、ストレージ（AHCI）だけを有効にした最小構成。KASLR は使わない
 - **initramfs**: 無圧縮の cpio（newc）を xtask が直接書き出す。中身は busybox、`/dev/console`、`/init`（`linux/init`）
   - `/init` は proc / sysfs / devtmpfs をマウントし、`[guest] initramfs ok` を出してシェルを起動する。起動テストはこの行を成功判定に使う
 - **cmdline**（`linux/cmdline.txt`）
