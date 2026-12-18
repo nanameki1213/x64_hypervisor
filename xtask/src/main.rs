@@ -118,6 +118,8 @@ const GUEST_CPUS_PREFIX: &str = "[guest] online CPUs: ";
 const GUEST_DISK_PREFIX: &str = "[guest] read from sda: ";
 /// linux/init が sda から読むバイト数（4KiB × 256）
 const GUEST_DISK_READ_BYTES: u64 = 1 << 20;
+/// 管理 VM の eth0 から送り、eth1 が受け取ったフレームの数（linux/init が出す）
+const GUEST_NETWORK_PREFIX: &str = "[guest] network: eth0 -> eth1 frames: ";
 /// 起動テストを即座に失敗させる管理 VM のコンソールの文字列
 const GUEST_FAILURE_MARKERS: [&str; 1] = ["Kernel panic"];
 const DEFAULT_TEST_TIMEOUT_SECS: u64 = 60;
@@ -249,8 +251,17 @@ fn qemu_command(opts: &QemuOptions) -> Result<Command, DynError> {
         &format!("if=pflash,format=raw,file={}", ovmf_vars_dst.display()),
         "-drive",
         "format=raw,file=fat:rw:esp",
-        "-net",
-        "none",
+        // 管理 VM の NIC。QEMU 内蔵の hub に 2 枚つなぎ、管理 VM の中で互いに通信させる
+        // （外部のネットワークや slirp に依存しない）。
+        // romfile を空にして option ROM を外し、OVMF が PXE ブートを試さないようにする
+        "-netdev",
+        "hubport,id=net0,hubid=0",
+        "-device",
+        "e1000e,netdev=net0,romfile=",
+        "-netdev",
+        "hubport,id=net1,hubid=0",
+        "-device",
+        "e1000e,netdev=net1,romfile=",
         "-no-reboot",
         "-debugcon",
         "file:debug.log",
@@ -454,7 +465,8 @@ fn test() -> Result<(), DynError> {
         check_hv_memory_hidden(&log, &guest)?;
         check_all_cpus_in_guest(&log, &guest)?;
         check_hv_serial_hidden(&guest)?;
-        check_disk_read(&guest)
+        check_disk_read(&guest)?;
+        check_network(&guest)
     });
 
     match result {
@@ -626,6 +638,23 @@ fn check_disk_read(guest_log: &str) -> Result<(), String> {
     eprintln!(
         "管理 VM がディスク（sda）から {} バイト読めることを確認しました",
         bytes
+    );
+    Ok(())
+}
+
+/// 管理 VM の 2 枚の NIC（QEMU の同じ hub につないだ e1000e）の間でフレームが届いたか確かめる。
+/// 送信側と受信側の両方で、パススルーした NIC の DMA と割り込みが動くことの確認になる
+fn check_network(guest_log: &str) -> Result<(), String> {
+    let frames: u64 = guest_log
+        .lines()
+        .find_map(|l| l.strip_prefix(GUEST_NETWORK_PREFIX)?.trim().parse().ok())
+        .ok_or("the management VM did not report the NIC test")?;
+    if frames == 0 {
+        return Err("no frames from eth0 reached eth1 in the management VM".into());
+    }
+    eprintln!(
+        "管理 VM の NIC 間でフレームが届くことを確認しました（eth0 -> eth1: {}）",
+        frames
     );
     Ok(())
 }

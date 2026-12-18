@@ -5,8 +5,20 @@
 /bin/busybox mount -t devtmpfs devtmpfs /dev
 /bin/busybox --install -s /bin
 
-# cargo xtask test はこれらの行を成功判定に使う（xtask/src/main.rs の GUEST_CPUS_PREFIX / GUEST_DISK_PREFIX / GUEST_OK_MARKER）
+# cargo xtask test はこれらの行を成功判定に使う（xtask/src/main.rs の GUEST_CPUS_PREFIX / GUEST_DISK_PREFIX / GUEST_NETWORK_PREFIX / GUEST_OK_MARKER）
 echo "[guest] online CPUs: $(nproc)"
 echo "[guest] read from sda: $(dd if=/dev/sda bs=4096 count=256 2>/dev/null | wc -c) bytes"
+# 同じ hub につないだ 2 枚の NIC の間でフレームが届けば、NIC の送受信（DMA と割り込み）が動いている。
+# ARP の要求を eth0 から送り、eth1 の受信カウンタで確かめる（eth1 にはアドレスを付けないので応答は返らない）
+for nic in eth0 eth1; do ip link set $nic up; done
+for i in 1 2 3 4 5 6 7 8 9 10; do
+    [ "$(cat /sys/class/net/eth0/carrier /sys/class/net/eth1/carrier 2>/dev/null)" = "$(printf '1\n1')" ] && break
+    sleep 0.5
+done
+ip addr add 10.0.0.1/24 dev eth0
+rx_before=$(cat /sys/class/net/eth1/statistics/rx_packets)
+arping -q -I eth0 -c 1 -w 1 10.0.0.2
+rx_after=$(cat /sys/class/net/eth1/statistics/rx_packets)
+echo "[guest] network: eth0 -> eth1 frames: $((rx_after - rx_before))"
 echo "[guest] initramfs ok"
 exec setsid cttyhack sh
