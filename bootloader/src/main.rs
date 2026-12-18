@@ -26,6 +26,7 @@ const HYPERVISOR_FILE: &str = "hypervisor.elf";
 const LINUX_KERNEL_FILE: &str = "bzImage";
 const LINUX_INITRD_FILE: &str = "initrd.img";
 const LINUX_CMDLINE_FILE: &str = "cmdline.txt";
+const HV_CONFIG_FILE: &str = "hypervisor.cfg";
 
 /// HV が管理 VM の起動前にアクセスするので、ファイルは 4GiB 未満に読み込む
 const LOAD_MAX_ADDRESS: EfiPhysicalAddress = 0xffff_ffff;
@@ -330,6 +331,7 @@ pub unsafe extern "efiapi" fn efi_main(
         initrd: load_optional(LINUX_INITRD_FILE),
         cmdline: load_optional(LINUX_CMDLINE_FILE),
     };
+    let hv_config = load_optional(HV_CONFIG_FILE);
 
     let entry_address = load_elf(hypervisor.address as *const u64, &bs);
 
@@ -374,6 +376,7 @@ pub unsafe extern "efiapi" fn efi_main(
         map_size: memmap.map_size as u64,
         descriptor_size: memmap.descriptor_size as u64,
         linux,
+        hv_config,
     };
 
     let entry_point: unsafe extern "C" fn(boot_info: &BootInfo) =

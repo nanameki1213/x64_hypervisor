@@ -92,6 +92,13 @@ fn build_hypervisor() -> Result<(), DynError> {
     })?;
     eprintln!("Copied {} -> {}", src.display(), dst.display());
 
+    // HV の設定（hypervisor/src/config.rs）
+    fs::copy(
+        project_root().join("hypervisor.cfg"),
+        project_root().join("esp/hypervisor.cfg"),
+    )?;
+    eprintln!("Copied hypervisor.cfg -> esp/hypervisor.cfg");
+
     Ok(())
 }
 

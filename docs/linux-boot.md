@@ -19,7 +19,7 @@ cargo xtask test           # 管理 VM のシェルの起動まで確認する
 ## 全体の流れ
 
 1. **ブートローダ**（`bootloader/src/main.rs`）が、`ExitBootServices` の前に ESP のルートから次のファイルを 4GiB 未満の LoaderData に読み込み、`BootInfo`（`support/boot_info`）で HV に渡す
-   - `hypervisor.elf`（必須）、`bzImage`、`initrd.img`、`cmdline.txt`（なくてもよい）
+   - `hypervisor.elf`（必須）、`bzImage`、`initrd.img`、`cmdline.txt`、`hypervisor.cfg`（HV の設定。`hypervisor/src/config.rs`）（なくてもよい）
    - ACPI の RSDP のアドレス
 2. **HV**（`hypervisor/src/linux/`）が、VMX のセルフテストの後に管理 VM の初期状態を作る
    - カーネルの配置、boot_params（zero page）、e820、ゲスト用の GDT とページテーブル

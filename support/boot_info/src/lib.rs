@@ -56,4 +56,6 @@ pub struct BootInfo {
     pub map_size: u64,
     pub descriptor_size: u64,
     pub linux: LinuxImage,
+    /// `hypervisor.cfg`（HV の設定。なくてもよい）
+    pub hv_config: LoadedFile,
 }
