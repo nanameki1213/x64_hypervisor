@@ -47,6 +47,7 @@ mod reason {
     pub const VMCLEAR: u32 = 19;
     pub const VMXON: u32 = 27;
     pub const CR_ACCESS: u32 = 28;
+    pub const IO_INSTRUCTION: u32 = 30;
     pub const RDMSR: u32 = 31;
     pub const WRMSR: u32 = 32;
     pub const INVALID_GUEST_STATE: u32 = 33;
@@ -81,6 +82,14 @@ pub fn handle(vcpu: &mut Vcpu) -> ExitAction {
         reason::VMCALL => handle_vmcall(&mut vcpu.regs),
         reason::HLT => handle_hlt(),
         reason::CR_ACCESS => handle_cr_access(&mut vcpu.regs),
+        reason::IO_INSTRUCTION => {
+            if !super::io::handle(&mut vcpu.regs) {
+                dump_guest_state(vcpu);
+                return ExitAction::Stop(StopReason::Fatal);
+            }
+            skip_instruction();
+            ExitAction::Resume
+        }
         reason::EPT_VIOLATION => handle_ept_violation(vcpu),
         reason::RDMSR | reason::WRMSR => {
             // MSR ビットマップで捕捉した MSR（VMX MSR）と、ビットマップの範囲外の MSR。

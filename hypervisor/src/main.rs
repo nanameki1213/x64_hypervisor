@@ -19,7 +19,7 @@ mod linux;
 mod mm;
 
 /// HV のログ出力先。COM1 は管理 VM のコンソールに譲る
-const HV_LOG_PORT: u16 = serial::COM2;
+pub(crate) const HV_LOG_PORT: u16 = serial::COM2;
 
 /// 起動テスト（`cargo xtask test`）が成功判定に使う文字列
 const BOOT_OK_MARKER: &str = "[hypervisor] boot ok";

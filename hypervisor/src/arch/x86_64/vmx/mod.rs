@@ -2,6 +2,7 @@
 
 pub mod ept;
 mod exit;
+mod io;
 pub use exit::StopReason;
 pub mod selftest;
 pub mod vcpu;
