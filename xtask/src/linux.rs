@@ -39,12 +39,13 @@ pub fn build() -> Result<(), DynError> {
     let src = fetch_source(&work)?;
     let obj = work.join("obj");
     let bz_image = build_kernel(&src, &obj)?;
+    let module = build_module(&src, &obj, &work)?;
 
     let esp = project_root().join("esp");
     fs::copy(&bz_image, esp.join(ESP_KERNEL))?;
     eprintln!("Copied {} -> esp/{}", bz_image.display(), ESP_KERNEL);
 
-    let initrd = build_initramfs()?;
+    let initrd = build_initramfs(&fs::read(&module)?)?;
     fs::write(esp.join(ESP_INITRD), &initrd)?;
     eprintln!("Wrote esp/{} ({} bytes)", ESP_INITRD, initrd.len());
 
@@ -138,7 +139,27 @@ fn build_kernel(src: &Path, obj: &Path) -> Result<PathBuf, DynError> {
 
     let jobs = std::thread::available_parallelism().map_or(1, |n| n.get());
     run(make("bzImage").arg(format!("-j{}", jobs)))?;
+    // 外部の kernel module（build_module）のビルドに必要な Module.symvers を作る
+    run(make("modules").arg(format!("-j{}", jobs)))?;
     Ok(obj.join("arch/x86/boot/bzImage"))
+}
+
+/// linux/x64hv（HV の hypercall を呼ぶ kernel module）を、ビルドしたカーネルに対してビルドする。
+/// リポジトリに生成物を置かないよう、ソースを作業ディレクトリにコピーしてからビルドする
+fn build_module(src: &Path, obj: &Path, work: &Path) -> Result<PathBuf, DynError> {
+    let module_src = project_root().join("linux/x64hv");
+    let module_dir = work.join("x64hv");
+    fs::create_dir_all(&module_dir)?;
+    for name in ["Kbuild", "x64hv.c"] {
+        fs::copy(module_src.join(name), module_dir.join(name))?;
+    }
+    run(Command::new("make")
+        .current_dir(src)
+        .arg(format!("O={}", obj.display()))
+        .arg("ARCH=x86_64")
+        .arg(format!("M={}", module_dir.display()))
+        .arg("modules"))?;
+    Ok(module_dir.join("x64hv.ko"))
 }
 
 /// 依存関係が満たされずに無視された設定がないか確かめる
@@ -173,8 +194,8 @@ fn check_config(fragment: &Path, config: &Path) -> Result<(), DynError> {
     Ok(())
 }
 
-/// busybox（静的リンク）と linux/init から、無圧縮の initramfs（cpio newc）を作る
-fn build_initramfs() -> Result<Vec<u8>, DynError> {
+/// busybox（静的リンク）、linux/init、kernel module（`x64hv.ko`）から、無圧縮の initramfs（cpio newc）を作る
+fn build_initramfs(module: &[u8]) -> Result<Vec<u8>, DynError> {
     let busybox_path = find_busybox()?;
     let busybox = fs::read(&busybox_path)?;
     if is_dynamically_linked(&busybox) {
@@ -187,7 +208,7 @@ fn build_initramfs() -> Result<Vec<u8>, DynError> {
     let init = fs::read(project_root().join("linux/init"))?;
 
     let mut cpio = Cpio::default();
-    for dir in ["bin", "dev", "proc", "sys", "tmp"] {
+    for dir in ["bin", "dev", "lib", "proc", "sys", "tmp"] {
         cpio.dir(dir);
     }
     // devtmpfs をマウントする前に、カーネルが /init の標準入出力として開く
@@ -195,6 +216,7 @@ fn build_initramfs() -> Result<Vec<u8>, DynError> {
     cpio.file("bin/busybox", 0o755, &busybox);
     cpio.symlink("bin/sh", "busybox");
     cpio.file("init", 0o755, &init);
+    cpio.file("lib/x64hv.ko", 0o644, module);
     eprintln!("initramfs: busybox from {}", busybox_path.display());
     Ok(cpio.finish())
 }

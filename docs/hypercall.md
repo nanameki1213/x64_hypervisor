@@ -83,5 +83,8 @@ HV から管理 VM へイベント（syscall フックの記録など）を知�
 
 ## Linux 側
 
-- **kernel module**（`x64hv`）が CPUID で HV を検出し、hypercall を呼ぶ。ユーザ空間へは sysfs（`/sys/kernel/x64hv/`）で見せる。ioctl が必要になったら misc デバイスを足す
+- **kernel module**（`x64hv`、`linux/x64hv/`）が CPUID で HV を検出し、hypercall を呼ぶ。ユーザ空間へは sysfs で見せる。ioctl が必要になったら misc デバイスを足す
+  - `/sys/kernel/x64hv/version`: `HV_GET_VERSION` の結果（例: `0.1`）
+  - `/sys/kernel/x64hv/features`: `HV_GET_FEATURES` の結果（例: `0x0`）
+  - `cargo xtask linux` がカーネルに対してビルドし、initramfs の `/lib/x64hv.ko` に入れる。`/init` が読み込み、起動テストがバージョンを確かめる
 - HV 側の番号とエラーコードの定義は `support/hvabi` クレートに置く。C の kernel module は同じ値をヘッダに持ち、このドキュメントを正とする
