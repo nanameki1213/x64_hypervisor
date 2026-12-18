@@ -8,6 +8,7 @@ members = [
     "xtask",
     "support/acpi",
     "support/boot_info",
+    "support/hvabi",
 ]
 resolver = "2"
 

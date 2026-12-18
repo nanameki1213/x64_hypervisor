@@ -32,6 +32,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "hvabi"
+version = "0.1.0"
+
+[[package]]
 name = "hypervisor"
 version = "0.1.0"
 dependencies = [
@@ -39,6 +43,7 @@ dependencies = [
  "allocator",
  "boot_info",
  "console",
+ "hvabi",
  "serial",
  "spin 0.12.1",
 ]
