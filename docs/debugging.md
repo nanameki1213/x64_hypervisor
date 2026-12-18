@@ -62,6 +62,7 @@ OVMF は ConOut をすべてのシリアルに出すので、ブートローダ�
 - **CPU 例外**: `[EXCEPTION]` に続けてベクタ、エラーコード、汎用レジスタ、CR0/CR2/CR3/CR4 を出して停止する
   - #DF と NMI は IST の専用スタックで処理するので、スタックオーバーフローでもダンプが出る
 - **VMX**: VMLAUNCH / VMRESUME の失敗、VM-entry failure、処理できない exit では `[vmx]` に続けて exit reason とゲスト状態（RIP / RSP / CR / セグメント / 汎用レジスタ）をダンプする
+  - RIP の位置の命令バイト列（16 バイト）も出す（`bytes at RIP`）。ゲストのページテーブルと EPT で変換して読む（`vmx/guest_mem.rs`。ページングなしと 4 レベルページングのみ対応）
 
 ## GDB
 
