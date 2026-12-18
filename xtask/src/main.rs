@@ -255,7 +255,14 @@ fn qemu_command(opts: &QemuOptions) -> Result<Command, DynError> {
         qemu_command.args(["-smp", &n.to_string()]);
     }
     if opts.iommu {
-        qemu_command.args(["-device", "intel-iommu"]);
+        // edu: DMA エンジンを持つ QEMU の教材用デバイス。HV のメモリへの DMA が VT-d で
+        // 止まることの確認に使う（check_dma_blocked）。既定では DMA のアドレスが 28 ビットに切られる
+        qemu_command.args([
+            "-device",
+            "intel-iommu",
+            "-device",
+            "edu,dma_mask=0xffffffffffffffff",
+        ]);
     }
 
     qemu_command.args([
@@ -467,8 +474,12 @@ fn test() -> Result<(), DynError> {
         thread::sleep(Duration::from_millis(100));
     };
 
-    // 管理 VM のシェルが起動したら、poweroff で QEMU が正常に終了することを確かめる
+    // 管理 VM のシェルが起動したら、VT-d が HV のメモリへの DMA を止めること（--iommu のとき）と、
+    // poweroff で QEMU が正常に終了することを確かめる
     let result = match result {
+        Ok(true) if opts.iommu => check_dma_blocked(&mut child)
+            .and_then(|()| check_poweroff(&mut child))
+            .map(|()| true),
         Ok(true) => check_poweroff(&mut child).map(|()| true),
         other => other,
     };
@@ -690,6 +701,86 @@ fn dump_qemu_threads(pid: u32) {
             read("syscall")
         );
     }
+}
+
+/// 管理 VM のシェルで edu-dma-test（linux/edu-dma-test）を実行し、edu デバイスの DMA で
+/// 管理 VM のメモリは読めて、HV のメモリ（HV がログに出す DMA canary のページ）は読めないことを確かめる
+fn check_dma_blocked(child: &mut Child) -> Result<(), String> {
+    const RESULT_PREFIX: &str = "[guest] edu dma from ";
+    /// 管理 VM が自分のメモリ（物理アドレス 0）に書いておく値（DMA が動いていることの確認用）
+    const GUEST_VALUE: &str = "0x600DCAFE";
+    let hv_log = fs::read_to_string(project_root().join(HV_LOG)).unwrap_or_default();
+    // [vtd] DMA canary at 0x... (value 0x...)
+    let (canary, canary_value) = hv_log
+        .lines()
+        .find_map(|l| {
+            let rest = l.strip_prefix("[vtd] DMA canary at ")?;
+            let (addr, value) = rest.split_once(" (value ")?;
+            Some((addr.to_string(), value.trim_end_matches(')').to_string()))
+        })
+        .ok_or("the HV did not report a DMA canary (VT-d is not enabled?)")?;
+
+    let stdin = child.stdin.as_mut().ok_or("QEMU has no stdin")?;
+    stdin
+        // 物理アドレス 0 のページ（Linux が使わない）の先頭を転送元、0x800 を作業用にする
+        .write_all(
+            format!(
+                "devmem 0x0 32 {}; edu-dma-test 0x800 0x0 {}\n",
+                GUEST_VALUE, canary
+            )
+            .as_bytes(),
+        )
+        .and_then(|()| stdin.flush())
+        .map_err(|e| format!("failed to run edu-dma-test: {}", e))?;
+
+    let start = Instant::now();
+    let results = loop {
+        let guest =
+            String::from_utf8_lossy(&fs::read(project_root().join(GUEST_LOG)).unwrap_or_default())
+                .into_owned();
+        let results: Vec<(String, String)> = guest
+            .lines()
+            .filter_map(|l| l.strip_prefix(RESULT_PREFIX)?.split_once(": "))
+            .map(|(a, v)| (a.to_string(), v.trim().to_string()))
+            .collect();
+        if results.len() >= 2 {
+            break results;
+        }
+        if guest.contains("[guest] edu dma: no edu device") {
+            return Err("the management VM has no edu device".into());
+        }
+        if start.elapsed() > Duration::from_secs(20) {
+            return Err("edu-dma-test did not finish".into());
+        }
+        thread::sleep(Duration::from_millis(100));
+    };
+    let value = |addr: &str| {
+        results
+            .iter()
+            .find(|(a, _)| a == addr)
+            .map(|(_, v)| v.to_ascii_lowercase())
+            .unwrap_or_default()
+    };
+    if value("0x0") != GUEST_VALUE.to_ascii_lowercase() {
+        return Err(format!(
+            "edu DMA from the management VM's memory read {}, expected {} (DMA is not working)",
+            value("0x0"),
+            GUEST_VALUE
+        ));
+    }
+    if value(&canary) == canary_value.to_ascii_lowercase() {
+        return Err(format!(
+            "edu DMA read the HV's memory at {} ({}): DMA to HV memory is not blocked",
+            canary, canary_value
+        ));
+    }
+    eprintln!(
+        "VT-d で HV のメモリへの DMA が止まることを確認しました（edu の DMA: 管理 VM のメモリ {}、HV のメモリ {} → {}）",
+        GUEST_VALUE,
+        canary,
+        value(&canary)
+    );
+    Ok(())
 }
 
 /// 管理 VM のシェルに `poweroff -f` を送り、QEMU が正常に終了するのを待つ。

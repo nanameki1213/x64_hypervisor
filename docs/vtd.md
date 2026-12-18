@@ -23,6 +23,17 @@ DMAR がなければ（QEMU で `--iommu` なし）、何もしない。VT-d を
   - そのユニットの配下にないデバイスの entry は使われないだけなので、DMAR の device scope は読まない（QEMU の DRHD は INCLUDE_PCI_ALL を立てず、device scope にデバイスを並べている）
   - 256 バス分の context table を確保するので、HV のヒープを約 1MiB 使う
 
+## 確認（起動テスト）
+
+`cargo xtask test --iommu` で、管理 VM のデバイスの DMA が HV のメモリに届かないことを確かめる（`check_dma_blocked`）。
+
+- QEMU に `edu` デバイス（DMA エンジンを持つ教材用のデバイス）を足す（`--iommu` のときだけ）
+- HV は VT-d を有効にした後、ヒープに `0x5afed00d` で埋めたページ（DMA canary）を置き、アドレスをログに出す
+- 管理 VM で `linux/edu-dma-test` を実行する。edu の DMA で、指定した物理アドレスから 4 バイトを edu のバッファに読み、もう一度 DMA で作業用のアドレスに書き出して `devmem` で読む（edu のバッファは MMIO から読めないため）
+  - 管理 VM のメモリ（物理アドレス 0 に書いた `0x600DCAFE`）は読める → DMA が動いていることの確認
+  - DMA canary は読めない（QEMU では、止められた DMA は 0 などのエラーの値になる）→ 値が canary と一致したら失敗
+- VT-d の変換を有効にしない（TE を立てない）と、この確認が失敗することを確かめてある
+
 ## 今のところの制限
 
 - **coherency**: ユニットがページテーブルを CPU のキャッシュと一貫して読まない場合（ECAP.C = 0。QEMU の intel-iommu はこれ）、有効にする前に WBINVD で書き戻すだけで、その後の EPT の変更（高位の MMIO の遅延マップ）は DMA から見えないことがある

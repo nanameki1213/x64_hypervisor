@@ -1,0 +1,47 @@
+#!/bin/busybox sh
+# QEMU の edu デバイスの DMA で、物理アドレスから 4 バイト読めるかを調べる（VT-d の確認用、docs/vtd.md）
+#
+# 使い方: edu-dma-test <作業用の物理アドレス> <物理アドレス>...
+# アドレスごとに、DMA で読めた 4 バイトを `[guest] edu dma from <アドレス>: <値>` で出す。
+# edu のバッファは MMIO からは読めないので、DMA でバッファに読み込み（メモリ → デバイス）、
+# もう一度 DMA で作業用のアドレスに書き出して（デバイス → メモリ）、そこを devmem で読む。
+# VT-d で止められた DMA は、QEMU ではエラーの値（0xFFFFFFFF など）になる
+EDU_BUFFER=0x40000
+
+for d in /sys/bus/pci/devices/*; do
+    if [ "$(cat "$d/vendor")" = 0x1234 ] && [ "$(cat "$d/device")" = 0x11e8 ]; then
+        dev=$d
+    fi
+done
+if [ -z "$dev" ]; then
+    echo "[guest] edu dma: no edu device"
+    exit 1
+fi
+# BAR0 の物理アドレス（resource の 1 行目の先頭）
+bar=$(head -n 1 "$dev/resource" | cut -d ' ' -f 1)
+# コマンドレジスタ: メモリ空間とバスマスタ（DMA）を有効にする
+printf '\006\000' | dd of="$dev/config" bs=1 seek=4 conv=notrunc 2>/dev/null
+
+reg() { printf '0x%x' $((bar + $1)); }
+
+# 転送して終わるまで待つ: dma <転送元> <転送先> <コマンド（1 = メモリ → デバイス、3 = デバイス → メモリ）>
+dma() {
+    devmem "$(reg 0x80)" 64 "$1"
+    devmem "$(reg 0x88)" 64 "$2"
+    devmem "$(reg 0x90)" 64 4
+    devmem "$(reg 0x98)" 64 "$3"
+    i=0
+    while [ $(($(devmem "$(reg 0x98)" 64) & 1)) -ne 0 ] && [ $i -lt 100 ]; do
+        sleep 0.01
+        i=$((i + 1))
+    done
+}
+
+scratch=$1
+shift
+for addr in "$@"; do
+    devmem "$scratch" 32 0
+    dma "$addr" $EDU_BUFFER 1
+    dma $EDU_BUFFER "$scratch" 3
+    echo "[guest] edu dma from $addr: $(devmem "$scratch" 32)"
+done

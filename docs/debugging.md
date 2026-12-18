@@ -45,6 +45,7 @@ OVMF は ConOut をすべてのシリアルに出すので、ブートローダ�
   - 管理 VM が HV のログ用シリアル（COM2、`0x2f8`）を UART として見つけていないこと
   - 管理 VM が AHCI のディスク（ESP、`sda`）から 1MiB 読めること（`linux/init` が出す `[guest] read from sda: N bytes`）。パススルーしたデバイスの DMA と MSI の確認になる
   - 管理 VM の 2 枚の NIC（QEMU の同じ hub につないだ e1000e）の間で、eth0 から送った ARP が eth1 に届くこと（`[guest] network: eth0 -> eth1 frames: N`）。外部のネットワークや slirp には依存しない
+  - `--iommu` のとき: 管理 VM のデバイス（edu）の DMA で HV のメモリが読めないこと（[vtd.md](vtd.md)）
   - 最後に管理 VM のシェルへ `poweroff -f` を送り、10 秒以内に QEMU が正常に終了すること（ACPI の S5 が HV を素通しして届いていること）
 - タイムアウトしたときは、どこまで起動していたか（ファームウェア / ブートローダ / HV）と、QEMU モニタ（`qemu-monitor.sock`）から取った CPU の状態（`info registers -a`）、QEMU の各スレッドが待っているもの（`/proc/<pid>/task/*/wchan`、`syscall`）を出す
 - `[PANIC]` か `[EXCEPTION]`、`[hypervisor] management VM stopped`（管理 VM が止まった）、管理 VM の `Kernel panic` が出るか、タイムアウト（デフォルト 60 秒、`--timeout` で変更）になれば失敗
