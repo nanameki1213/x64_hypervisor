@@ -185,7 +185,12 @@ extern "C" fn ap_entry(start: &'static ApStart) -> ! {
     // BSP が管理 VM の EPT を作るまで待ち、管理 VM の vCPU として SIPI を待つ。
     // 管理 VM の Linux が送った INIT / SIPI は VM exit になり、vCPU の状態に反映される
     let ept = *MANAGEMENT_VM_EPT.wait();
-    let mut vcpu = Vcpu::new(&GuestConfig::wait_for_sipi(), ept);
+    let config = GuestConfig {
+        // BSP と同じく、管理 VM の syscall をフックする（linux::prepare）
+        syscall_hook: true,
+        ..GuestConfig::wait_for_sipi()
+    };
+    let mut vcpu = Vcpu::new(&config, ept);
     APS_IN_GUEST.fetch_add(1, Ordering::Release);
     let reason = vcpu.run();
     println!(

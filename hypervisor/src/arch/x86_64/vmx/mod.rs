@@ -6,6 +6,7 @@ mod guest_mem;
 mod io;
 pub use exit::StopReason;
 pub mod selftest;
+mod syscall;
 pub mod vcpu;
 pub mod vmcs;
 

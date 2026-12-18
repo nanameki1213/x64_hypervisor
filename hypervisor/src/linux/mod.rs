@@ -347,14 +347,18 @@ pub fn prepare(
         base: data.addr(boot_data::GDT),
         limit: (GDT_ENTRIES.len() * 8 - 1) as u16,
     };
-    let config = GuestConfig::long_mode(
-        kernel.start + ENTRY_64_OFFSET,
-        data.addr(boot_data::STACK_TOP),
-        data.addr(boot_data::PML4),
-        gdtr,
-        BOOT_CS,
-        BOOT_DS,
-    );
+    let config = GuestConfig {
+        // フェーズ 1 では管理 VM 自身の syscall をフックする（#5、#13）
+        syscall_hook: true,
+        ..GuestConfig::long_mode(
+            kernel.start + ENTRY_64_OFFSET,
+            data.addr(boot_data::STACK_TOP),
+            data.addr(boot_data::PML4),
+            gdtr,
+            BOOT_CS,
+            BOOT_DS,
+        )
+    };
     Ok(Prepared {
         config,
         boot_params: data.addr(boot_data::BOOT_PARAMS),
