@@ -29,6 +29,11 @@ jobs:
       - name: Run Clippy
         run: nix develop --command cargo clippy -- -D warnings
 
+      # ホストでテストできるクレートのユニットテスト（docs/code-structure.md）。
+      # bootloader と hypervisor は専用のターゲットでしかビルドできないので含めない
+      - name: Run unit tests
+        run: nix develop --command cargo test -p acpi -p allocator -p hvabi -p xtask
+
   boot-test:
     runs-on: ubuntu-latest
 
