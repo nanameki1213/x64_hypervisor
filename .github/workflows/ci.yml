@@ -51,14 +51,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y qemu-system-x86 ovmf
 
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-
       - name: Show runner CPU
-        # 起動テストがファームウェアの段階で止まることがあり、ランナーの CPU との関係を調べるため
         run: |
           grep -m1 'model name' /proc/cpuinfo
           nproc
@@ -70,5 +63,8 @@ jobs:
         env:
           OVMF_CODE: /usr/share/OVMF/OVMF_CODE_4M.fd
           OVMF_VARS: /usr/share/OVMF/OVMF_VARS_4M.fd
-        # GitHub のランナーでは nested VMX が使えないため、VMX を有効にする手前までを確認する
-        run: cargo xtask test --allow-no-vmx --smp 4
+        # GitHub のランナーでは nested VMX が使えないため、VMX を有効にする手前までを確認する。
+        # KVM ではなく TCG で動かす: 一部のランナー（Xeon 6975P-C で確認）では、KVM の QEMU が
+        # 起動直後にメッセージなしで終了してゾンビのまま残り、起動テストがタイムアウトすることがあった
+        # （VMX の手前までの確認なので、KVM を使わなくても確かめる範囲は変わらない）
+        run: cargo xtask test --no-kvm --allow-no-vmx --smp 4

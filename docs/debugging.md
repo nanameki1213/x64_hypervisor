@@ -50,7 +50,7 @@ OVMF は ConOut をすべてのシリアルに出すので、ブートローダ�
 - タイムアウトしたときは、どこまで起動していたか（ファームウェア / ブートローダ / HV）と、QEMU モニタ（`qemu-monitor.sock`）から取った CPU の状態（`info registers -a`）、QEMU の各スレッドが待っているもの（`/proc/<pid>/task/*/wchan`、`syscall`）を出す
 - `[PANIC]` か `[EXCEPTION]`、`[hypervisor] management VM stopped`（管理 VM が止まった）、管理 VM の `Kernel panic` が出るか、タイムアウト（デフォルト 60 秒、`--timeout` で変更）になれば失敗
 - `--allow-no-vmx`: CPU が VMX に対応していない場合、HV が `[hypervisor] VMX is not available on this CPU` を出した時点で成功とする
-  - GitHub Actions のランナーは KVM は使えるが nested VMX は使えないため、CI ではこれを付けて VMX の手前までを確認している
+  - GitHub Actions のランナーでは nested VMX が使えないため、CI ではこれを付けて VMX の手前までを確認している。CI は KVM ではなく TCG（`--no-kvm`）で動かす（一部のランナーで、KVM の QEMU が起動直後に終了してゾンビのまま残ることがあったため）
   - **VMX 以降の動作は CI では確認されない**。VMX に関わる変更は、nested KVM が使える環境で `cargo xtask test`（`--allow-no-vmx` なし）を実行して確認すること
 - CI のランナーでは管理 VM のカーネルをビルドしない（ESP に `bzImage` がない）ので、HV のセルフテストの手前までの確認になる
 
