@@ -15,6 +15,7 @@ use core::ptr::NonNull;
 use spin::Mutex;
 
 mod arch;
+mod config;
 mod linux;
 mod mm;
 
@@ -98,6 +99,8 @@ extern "win64" fn main(boot_info: &BootInfo) {
         layout.heap.start as usize,
         (layout.heap.end - layout.heap.start) as usize,
     );
+    // hypervisor.cfg はブートローダが LoaderData に置いた。管理 VM を起動する前に読み終える
+    config::init(unsafe { boot_info.hv_config.as_slice() });
 
     let xsdt = unsafe { &*(boot_info.acpi_xsdt_address as *const Xsdt) };
     if !is_valid_signature(xsdt) {
