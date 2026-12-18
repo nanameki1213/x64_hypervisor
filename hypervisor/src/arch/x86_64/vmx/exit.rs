@@ -6,6 +6,7 @@ use console::println;
 
 use super::ept::ViolationError;
 use super::guest_fixed_bits;
+use super::guest_mem::{self, GuestMemory};
 use super::vcpu::{self, GuestConfig, GuestRegs, Vcpu};
 use super::vmcs::{self, field};
 use crate::arch::x86_64::cpu::{self, CR4_VMXE};
@@ -399,6 +400,20 @@ fn handle_xsetbv(regs: &GuestRegs) -> ExitAction {
     ExitAction::Resume
 }
 
+/// RIP の位置の命令バイト列を出す。ダンプの途中で止まらないよう、EPT のロックが取れなければ諦める
+fn dump_bytes_at_rip(vcpu: &Vcpu) {
+    let Some(ept) = vcpu.ept.try_lock() else {
+        println!("  bytes at RIP: (EPT is locked)");
+        return;
+    };
+    let linear = guest_mem::rip_linear();
+    let mut bytes = [0u8; 16];
+    match GuestMemory::current(&ept).read(linear, &mut bytes) {
+        Ok(()) => println!("  bytes at RIP (linear {:#x}): {:02x?}", linear, bytes),
+        Err(e) => println!("  bytes at RIP (linear {:#x}): {:?}", linear, e),
+    }
+}
+
 pub fn dump_guest_state(vcpu: &Vcpu) {
     let r = |f| vmcs::vmread(f).unwrap_or(0xdead_dead_dead_dead);
     let regs = &vcpu.regs;
@@ -419,6 +434,7 @@ pub fn dump_guest_state(vcpu: &Vcpu) {
         r(field::GUEST_RSP),
         r(field::GUEST_RFLAGS)
     );
+    dump_bytes_at_rip(vcpu);
     println!(
         "  CR0={:#018x} CR3={:#018x} CR4={:#018x} EFER={:#018x}",
         r(field::GUEST_CR0),
