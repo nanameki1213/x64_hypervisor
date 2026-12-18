@@ -7,6 +7,7 @@ use console::println;
 use super::ept::ViolationError;
 use super::guest_fixed_bits;
 use super::guest_mem::{self, GuestMemory};
+use super::syscall;
 use super::vcpu::{self, GuestConfig, GuestRegs, Vcpu};
 use super::vmcs::{self, field};
 use crate::arch::x86_64::cpu::{self, CR4_VMXE};
@@ -92,6 +93,13 @@ pub fn handle(vcpu: &mut Vcpu) -> ExitAction {
             ExitAction::Resume
         }
         reason::EPT_VIOLATION => handle_ept_violation(vcpu),
+        reason::RDMSR if vcpu.syscall_hook && vcpu.regs.rcx as u32 == cpu::IA32_EFER => {
+            syscall::handle_rdmsr_efer(vcpu)
+        }
+        reason::WRMSR if vcpu.syscall_hook && vcpu.regs.rcx as u32 == cpu::IA32_EFER => {
+            syscall::handle_wrmsr_efer(vcpu)
+        }
+        reason::EXCEPTION_NMI if vcpu.syscall_hook && is_ud_exit() => syscall::handle_ud(vcpu),
         reason::RDMSR | reason::WRMSR => {
             // MSR ビットマップで捕捉した MSR（VMX MSR）と、ビットマップの範囲外の MSR。
             // どちらもゲストには存在しないものとして扱う
@@ -135,15 +143,24 @@ pub fn handle(vcpu: &mut Vcpu) -> ExitAction {
     }
 }
 
+/// exception の exit が、ハードウェア例外の #UD によるものか
+fn is_ud_exit() -> bool {
+    let info = vmcs::read(field::VM_EXIT_INTR_INFO);
+    const VALID: u64 = 1 << 31;
+    const TYPE_MASK: u64 = 7 << 8;
+    const TYPE_HW_EXCEPTION: u64 = 3 << 8;
+    info & VALID != 0 && info & TYPE_MASK == TYPE_HW_EXCEPTION && info & 0xff == VECTOR_UD as u64
+}
+
 /// exit を起こした命令の次から再開する
-fn skip_instruction() {
+pub(super) fn skip_instruction() {
     let rip = vmcs::read(field::GUEST_RIP);
     let len = vmcs::read(field::VM_EXIT_INSTRUCTION_LEN);
     vmcs::write(field::GUEST_RIP, rip + len);
 }
 
 /// 次の VM entry でゲストにハードウェア例外を注入する（RIP は進めない）
-fn inject_hw_exception(vector: u8, error_code: Option<u32>) {
+pub(super) fn inject_hw_exception(vector: u8, error_code: Option<u32>) {
     const VALID: u64 = 1 << 31;
     const TYPE_HW_EXCEPTION: u64 = 3 << 8;
     const DELIVER_ERROR_CODE: u64 = 1 << 11;

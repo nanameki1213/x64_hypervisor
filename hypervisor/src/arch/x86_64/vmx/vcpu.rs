@@ -8,6 +8,7 @@ use console::println;
 
 use super::ept::Ept;
 use super::exit::{self, ExitAction, StopReason};
+use super::syscall;
 use super::vmcs::{self, field};
 use super::{alloc_zeroed_page, guest_fixed_bits, vmcs_revision_id};
 use crate::arch::x86_64::cpu::{self, CR4_VMXE};
@@ -93,6 +94,8 @@ pub struct GuestConfig {
     pub hlt_exiting: bool,
     /// `ACTIVITY_ACTIVE` か `ACTIVITY_WAIT_FOR_SIPI`
     pub activity_state: u32,
+    /// syscall フックを有効にするか（`vmx/syscall.rs`）。管理 VM の vCPU で true にする
+    pub syscall_hook: bool,
 }
 
 pub const ACTIVITY_ACTIVE: u32 = 0;
@@ -135,6 +138,7 @@ impl GuestConfig {
             },
             hlt_exiting,
             activity_state: ACTIVITY_ACTIVE,
+            syscall_hook: false,
         }
     }
 
@@ -183,6 +187,7 @@ impl GuestConfig {
             idtr: DescriptorTable { base: 0, limit: 0 },
             hlt_exiting: false,
             activity_state: ACTIVITY_ACTIVE,
+            syscall_hook: false,
         }
     }
 
@@ -238,6 +243,7 @@ impl GuestConfig {
             },
             hlt_exiting: false,
             activity_state: ACTIVITY_WAIT_FOR_SIPI,
+            syscall_hook: false,
         }
     }
 }
@@ -248,6 +254,10 @@ pub struct Vcpu {
     pub ept: &'static Mutex<Ept>,
     vmcs: u64,
     launched: bool,
+    /// syscall フックが有効か（`GuestConfig::syscall_hook`）
+    pub(super) syscall_hook: bool,
+    /// ゲストが EFER.SCE に書いた値（syscall フックが有効なとき、実際の EFER.SCE は常に 0）
+    pub(super) guest_efer_sce: bool,
 }
 
 // pin-based
@@ -410,14 +420,19 @@ fn adjust_controls(name: &str, msr: u32, required: u32, optional: u32) -> u64 {
     ((required | (optional & may_be_one) | must_be_one) & may_be_one) as u64
 }
 
-/// VMX MSR を読み書きしたら VM exit するよう MSR ビットマップを作る
-fn build_msr_bitmap() -> u64 {
+/// VMX MSR（と、syscall フックが有効なら EFER）を読み書きしたら VM exit するよう MSR ビットマップを作る
+fn build_msr_bitmap(syscall_hook: bool) -> u64 {
     let bitmap = alloc_zeroed_page() as *mut u8;
     let trap = |msr: u32| {
-        // read-low: 0x000, write-low: 0x800（0x0000_0000〜0x0000_1fff）
-        assert!(msr < 0x2000);
-        let byte = (msr / 8) as usize;
-        let bit = 1u8 << (msr % 8);
+        // read-low: 0x000, read-high: 0x400, write-low: 0x800, write-high: 0xc00
+        // （low は 0x0000_0000〜0x0000_1fff、high は 0xc000_0000〜0xc000_1fff）
+        let (read_base, index) = match msr {
+            0..0x2000 => (0, msr),
+            0xc000_0000..0xc000_2000 => (0x400, msr - 0xc000_0000),
+            _ => panic!("MSR {:#x} is outside the MSR bitmap", msr),
+        };
+        let byte = read_base + (index / 8) as usize;
+        let bit = 1u8 << (index % 8);
         unsafe {
             *bitmap.add(byte) |= bit;
             *bitmap.add(0x800 + byte) |= bit;
@@ -425,6 +440,9 @@ fn build_msr_bitmap() -> u64 {
     };
     for msr in cpu::IA32_VMX_MSR_FIRST..=cpu::IA32_VMX_MSR_LAST {
         trap(msr);
+    }
+    if syscall_hook {
+        trap(cpu::IA32_EFER);
     }
     bitmap as u64
 }
@@ -463,15 +481,18 @@ impl Vcpu {
             vmcs::vmptrld(vmcs_region).expect("vmptrld failed");
         }
 
-        let vcpu = Vcpu {
+        let mut vcpu = Vcpu {
             regs: GuestRegs::default(),
             ept,
             vmcs: vmcs_region,
             launched: false,
+            syscall_hook: config.syscall_hook,
+            guest_efer_sce: false,
         };
         vcpu.setup_controls(config);
         vcpu.setup_host_state();
         vcpu.setup_guest_state(config);
+        vcpu.set_efer(config.efer);
         sync_ia32e_mode();
         vcpu
     }
@@ -537,7 +558,12 @@ impl Vcpu {
         vmcs::write(field::VM_EXIT_CONTROLS, exit);
         vmcs::write(field::VM_ENTRY_CONTROLS, entry);
 
-        vmcs::write(field::EXCEPTION_BITMAP, 0);
+        // syscall フックでは、EFER.SCE を 0 にして起きる syscall / sysret の #UD を捕捉する
+        const EXCEPTION_UD: u64 = 1 << 6;
+        vmcs::write(
+            field::EXCEPTION_BITMAP,
+            if config.syscall_hook { EXCEPTION_UD } else { 0 },
+        );
         vmcs::write(field::CR3_TARGET_COUNT, 0);
         vmcs::write(field::VM_EXIT_MSR_STORE_COUNT, 0);
         vmcs::write(field::VM_EXIT_MSR_LOAD_COUNT, 0);
@@ -546,7 +572,7 @@ impl Vcpu {
         let (io_bitmap_a, io_bitmap_b) = super::io::bitmaps();
         vmcs::write(field::IO_BITMAP_A, io_bitmap_a);
         vmcs::write(field::IO_BITMAP_B, io_bitmap_b);
-        vmcs::write(field::MSR_BITMAP, build_msr_bitmap());
+        vmcs::write(field::MSR_BITMAP, build_msr_bitmap(config.syscall_hook));
         vmcs::write(field::EPT_POINTER, self.ept.lock().eptp());
 
         // CR0 / CR4 の VMX で固定されたビットはホストが持ち、ゲストの書き込みを捕捉する。
@@ -710,8 +736,18 @@ impl Vcpu {
     pub(super) fn reset(&mut self, config: &GuestConfig) {
         self.regs = GuestRegs::default();
         self.setup_guest_state(config);
+        self.set_efer(config.efer);
         vmcs::write(field::VM_ENTRY_INTR_INFO, 0);
         sync_ia32e_mode();
+    }
+
+    /// ゲストの EFER を設定する。syscall フックが有効なら SCE はシャドウに持つ
+    fn set_efer(&mut self, efer: u64) {
+        if self.syscall_hook {
+            syscall::set_guest_efer(self, efer);
+        } else {
+            vmcs::write(field::GUEST_IA32_EFER, efer);
+        }
     }
 
     /// ゲストを実行し、exit を処理し続ける。ゲストを止める必要が生じたら理由を返す
