@@ -5,6 +5,7 @@
 //!
 //! | キー | 値 | 既定 |
 //! |---|---|---|
+//! | `syscall_hook` | `on` / `off`: 管理 VM の syscall をフックするか（`off` なら syscall で VM exit しない） | `on` |
 //! | `syscall_log` | `on` / `off`: 管理 VM の syscall を HV のログに出すか | `off` |
 //! | `syscall_filter` | syscall 番号のカンマ区切り。空なら全部 | 空 |
 
@@ -18,6 +19,7 @@ pub const SYSCALL_NR_LIMIT: usize = 512;
 
 #[derive(Clone)]
 pub struct Config {
+    pub syscall_hook: bool,
     pub syscall_log: bool,
     /// 出す syscall 番号のビットマップ。None なら全部
     pub syscall_filter: Option<[u64; SYSCALL_NR_LIMIT / 64]>,
@@ -25,6 +27,7 @@ pub struct Config {
 
 impl Config {
     const DEFAULT: Config = Config {
+        syscall_hook: true,
         syscall_log: false,
         syscall_filter: None,
     };
@@ -42,17 +45,12 @@ impl Config {
             };
             let (key, value) = (key.trim(), value.trim());
             let ok = match key {
-                "syscall_log" => match value {
-                    "on" => {
-                        config.syscall_log = true;
-                        true
-                    }
-                    "off" => {
-                        config.syscall_log = false;
-                        true
-                    }
-                    _ => false,
-                },
+                "syscall_hook" => parse_switch(value)
+                    .map(|v| config.syscall_hook = v)
+                    .is_some(),
+                "syscall_log" => parse_switch(value)
+                    .map(|v| config.syscall_log = v)
+                    .is_some(),
                 "syscall_filter" => match parse_syscall_filter(value) {
                     Some(filter) => {
                         config.syscall_filter = filter;
@@ -88,6 +86,15 @@ impl Config {
     }
 }
 
+/// `on` / `off`
+fn parse_switch(value: &str) -> Option<bool> {
+    match value {
+        "on" => Some(true),
+        "off" => Some(false),
+        _ => None,
+    }
+}
+
 /// 空なら Some(None)（全部）。不正な値があれば None
 fn parse_syscall_filter(value: &str) -> Option<Option<[u64; SYSCALL_NR_LIMIT / 64]>> {
     if value.is_empty() {
@@ -106,10 +113,12 @@ fn parse_syscall_filter(value: &str) -> Option<Option<[u64; SYSCALL_NR_LIMIT / 6
 
 impl fmt::Display for Config {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let switch = |on: bool| if on { "on" } else { "off" };
         write!(
             f,
-            "syscall_log={}, syscall_filter=",
-            if self.syscall_log { "on" } else { "off" }
+            "syscall_hook={}, syscall_log={}, syscall_filter=",
+            switch(self.syscall_hook),
+            switch(self.syscall_log)
         )?;
         if self.syscall_filter.is_none() {
             return write!(f, "all");

@@ -348,8 +348,8 @@ pub fn prepare(
         limit: (GDT_ENTRIES.len() * 8 - 1) as u16,
     };
     let config = GuestConfig {
-        // フェーズ 1 では管理 VM 自身の syscall をフックする（#5、#13）
-        syscall_hook: true,
+        // フェーズ 1 では管理 VM 自身の syscall をフックする（#5、#13）。hypervisor.cfg で無効にできる
+        syscall_hook: crate::config::get().syscall_hook,
         ..GuestConfig::long_mode(
             kernel.start + ENTRY_64_OFFSET,
             data.addr(boot_data::STACK_TOP),
