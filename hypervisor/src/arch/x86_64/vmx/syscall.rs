@@ -11,7 +11,10 @@ use super::exit::{ExitAction, inject_hw_exception, skip_instruction};
 use super::guest_mem::{self, GuestMemory};
 use super::vcpu::Vcpu;
 use super::vmcs::{self, field};
-use crate::arch::x86_64::cpu;
+use console::println;
+
+use crate::arch::x86_64::{cpu, smp};
+use crate::config;
 
 pub const EFER_SCE: u64 = 1 << 0;
 const EFER_LME: u64 = 1 << 8;
@@ -138,8 +141,31 @@ fn set_segment(selector_field: u64, selector: u64, access_rights: u64) {
     vmcs::write(field::GUEST_ES_AR_BYTES + offset, access_rights);
 }
 
+/// syscall を HV のログに出す（`hypervisor.cfg` の `syscall_log` / `syscall_filter`）。
+/// 引数は Linux の x86_64 の syscall ABI の順（RDI, RSI, RDX, R10, R8, R9）
+fn log_syscall(vcpu: &Vcpu) {
+    let config = config::get();
+    let regs = &vcpu.regs;
+    if !config.syscall_log || !config.syscall_selected(regs.rax) {
+        return;
+    }
+    println!(
+        "[syscall] cpu={} cr3={:#x} nr={} args=[{:#x}, {:#x}, {:#x}, {:#x}, {:#x}, {:#x}]",
+        smp::current_apic_id(),
+        vmcs::read(field::GUEST_CR3),
+        regs.rax,
+        regs.rdi,
+        regs.rsi,
+        regs.rdx,
+        regs.r10,
+        regs.r8,
+        regs.r9
+    );
+}
+
 fn emulate_syscall(vcpu: &mut Vcpu) {
     const SYSCALL_LEN: u64 = 2;
+    log_syscall(vcpu);
     let rip = vmcs::read(field::GUEST_RIP);
     let rflags = vmcs::read(field::GUEST_RFLAGS);
     let star = cpu::rdmsr(IA32_STAR);

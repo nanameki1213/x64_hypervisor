@@ -139,7 +139,6 @@ pub fn init(text: &[u8]) {
 }
 
 /// 設定。`init` の前に呼ぶと既定値を返す
-#[allow(dead_code)] // syscall の記録（#13）で使う
 pub fn get() -> &'static Config {
     CONFIG.get().unwrap_or(&Config::DEFAULT)
 }
