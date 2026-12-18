@@ -52,6 +52,12 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      - name: Show runner CPU
+        # 起動テストがファームウェアの段階で止まることがあり、ランナーの CPU との関係を調べるため
+        run: |
+          grep -m1 'model name' /proc/cpuinfo
+          nproc
+
       - name: Build
         run: cargo xtask build
 

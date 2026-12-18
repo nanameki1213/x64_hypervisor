@@ -108,6 +108,8 @@ fn build_hypervisor() -> Result<(), DynError> {
 const HV_LOG: &str = "hypervisor.log";
 /// headless 実行時の管理 VM のコンソール（COM1）の出力先
 const GUEST_LOG: &str = "guest.log";
+/// headless 実行時の QEMU モニタ（UNIX ソケット）
+const QEMU_MONITOR: &str = "qemu-monitor.sock";
 
 /// 起動テストの成功判定に使う文字列（hypervisor/src/main.rs の BOOT_OK_MARKER と一致させる）
 const BOOT_OK_MARKER: &str = "[hypervisor] boot ok";
@@ -369,12 +371,14 @@ fn follow_hv_log(done: &AtomicBool) {
 /// QEMU を headless で起動する。HV のログは HV_LOG に、管理 VM のコンソール（COM1）の出力は
 /// GUEST_LOG に書き、COM1 への入力は戻り値の stdin から送る
 fn spawn_headless(opts: &QemuOptions) -> Result<Child, DynError> {
+    let _ = fs::remove_file(project_root().join(QEMU_MONITOR));
     let mut qemu_command = qemu_command(opts)?;
     qemu_command.args([
         "-display",
         "none",
+        // 起動が止まったときに CPU の状態を取れるよう、QEMU モニタを UNIX ソケットで開けておく
         "-monitor",
-        "none",
+        &format!("unix:{},server=on,wait=off", QEMU_MONITOR),
         "-chardev",
         &format!("stdio,id=guest,signal=off,logfile={}", GUEST_LOG),
         "-serial",
@@ -450,7 +454,12 @@ fn test() -> Result<(), DynError> {
             break Err(format!("QEMU exited before boot completed ({})", status));
         }
         if start.elapsed() > timeout {
-            break Err(format!("timed out after {}s", timeout.as_secs()));
+            dump_qemu_state();
+            break Err(format!(
+                "timed out after {}s ({})",
+                timeout.as_secs(),
+                boot_stage(&log)
+            ));
         }
         thread::sleep(Duration::from_millis(100));
     };
@@ -599,6 +608,51 @@ fn check_all_cpus_in_guest(hv_log: &str, guest_log: &str) -> Result<(), String> 
         cpus, sipis
     );
     Ok(())
+}
+
+/// タイムアウトしたときに、どこまで起動していたか（HV のログ = COM2 には OVMF の出力も出る）
+fn boot_stage(hv_log: &str) -> &'static str {
+    if hv_log.contains("hello world from hypervisor") {
+        "the HV started"
+    } else if hv_log.contains("BdsDxe: starting") {
+        "the firmware started the bootloader, but the HV did not start"
+    } else {
+        "the firmware did not start the bootloader"
+    }
+}
+
+/// QEMU モニタで CPU の状態を出す（起動が止まった原因を調べるため）
+fn dump_qemu_state() {
+    use std::io::Read;
+    use std::os::unix::net::UnixStream;
+
+    let path = project_root().join(QEMU_MONITOR);
+    let Ok(mut stream) = UnixStream::connect(&path) else {
+        eprintln!(
+            "(could not connect to the QEMU monitor at {})",
+            path.display()
+        );
+        return;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = stream.write_all(b"info status\ninfo cpus\ninfo registers -a\n");
+    let mut output = Vec::new();
+    let mut buf = [0u8; 4096];
+    // 応答の終わりが分からないので、読み取りがタイムアウトするまで読む
+    while let Ok(n) = stream.read(&mut buf) {
+        if n == 0 {
+            break;
+        }
+        output.extend_from_slice(&buf[..n]);
+    }
+    eprintln!("---- QEMU state ----");
+    // モニタは入力を 1 文字ずつ端末制御付きでエコーするので、プロンプトの行は省く
+    for line in String::from_utf8_lossy(&output)
+        .lines()
+        .filter(|l| !l.contains("(qemu)"))
+    {
+        eprintln!("{}", line);
+    }
 }
 
 /// 管理 VM のシェルに `poweroff -f` を送り、QEMU が正常に終了するのを待つ。
