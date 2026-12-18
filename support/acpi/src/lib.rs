@@ -407,3 +407,150 @@ pub unsafe fn remove_root_table_entry(
         true
     }
 }
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+    use super::*;
+    use std::vec::Vec;
+
+    /// ヘッダ（36 バイト）に `body` を続けたテーブルを作り、チェックサムを合わせる
+    fn table(signature: &[u8; 4], body: &[u8]) -> Vec<u64> {
+        let len = core::mem::size_of::<AcpiTableHeader>() + body.len();
+        // テーブルの構造体へキャストするので 8 バイト境界に置く
+        let mut buf = std::vec![0u64; len.div_ceil(8)];
+        let bytes = unsafe { core::slice::from_raw_parts_mut(buf.as_mut_ptr() as *mut u8, len) };
+        bytes[0..4].copy_from_slice(signature);
+        bytes[4..8].copy_from_slice(&(len as u32).to_le_bytes());
+        bytes[36..].copy_from_slice(body);
+        unsafe { update_checksum(buf.as_mut_ptr() as *mut AcpiTableHeader) };
+        buf
+    }
+
+    fn header(buf: &[u64]) -> &AcpiTableHeader {
+        unsafe { &*(buf.as_ptr() as *const AcpiTableHeader) }
+    }
+
+    #[test]
+    fn update_checksum_makes_the_sum_zero() {
+        let buf = table(b"TEST", &[1, 2, 3, 250]);
+        let h = header(&buf);
+        let bytes =
+            unsafe { core::slice::from_raw_parts(buf.as_ptr() as *const u8, h.length as usize) };
+        assert_eq!(bytes.iter().fold(0u8, |s, &b| s.wrapping_add(b)), 0);
+    }
+
+    #[test]
+    fn madt_entries_and_apic_ids() {
+        let mut body = Vec::new();
+        body.extend_from_slice(&0xfee0_0000u32.to_le_bytes()); // local APIC address
+        body.extend_from_slice(&0u32.to_le_bytes()); // flags
+        // Local APIC: uid 0, APIC ID 0, enabled
+        body.extend_from_slice(&[0, 8, 0, 0, 1, 0, 0, 0]);
+        // Local APIC: uid 1, APIC ID 2, disabled（online capable でもない）
+        body.extend_from_slice(&[0, 8, 1, 2, 0, 0, 0, 0]);
+        // I/O APIC（type 1、12 バイト）
+        body.extend_from_slice(&[1, 12, 0, 0, 0, 0, 0xc0, 0xfe, 0, 0, 0, 0]);
+        // Local x2APIC: x2APIC ID 300, enabled, uid 5
+        body.extend_from_slice(&[9, 16, 0, 0]);
+        body.extend_from_slice(&300u32.to_le_bytes());
+        body.extend_from_slice(&1u32.to_le_bytes());
+        body.extend_from_slice(&5u32.to_le_bytes());
+        let buf = table(b"APIC", &body);
+        let madt = unsafe { &*(buf.as_ptr() as *const Madt) };
+
+        let entries: Vec<_> = madt.entries().collect();
+        assert_eq!(entries.len(), 4);
+        assert_eq!(
+            entries[0],
+            MadtEntry::LocalApic {
+                uid: 0,
+                apic_id: 0,
+                flags: 1
+            }
+        );
+        assert_eq!(entries[2], MadtEntry::Other { entry_type: 1 });
+        assert_eq!(madt.apic_ids().collect::<Vec<_>>(), [0, 300]);
+    }
+
+    #[test]
+    fn madt_entries_stop_at_a_truncated_entry() {
+        let mut body = std::vec![0u8; 8];
+        body.extend_from_slice(&[0, 8, 0, 0, 1, 0, 0, 0]);
+        // 長さが末尾を越えるエントリ
+        body.extend_from_slice(&[0, 8, 1, 1]);
+        let buf = table(b"APIC", &body);
+        let madt = unsafe { &*(buf.as_ptr() as *const Madt) };
+        assert_eq!(madt.entries().count(), 1);
+    }
+
+    #[test]
+    fn dmar_entries() {
+        let mut body = std::vec![47u8, 0]; // host address width - 1, flags
+        body.extend_from_slice(&[0; 10]);
+        // DRHD: flags = INCLUDE_PCI_ALL, size 0, segment 0, registers 0xfed90000（device scope なし）
+        body.extend_from_slice(&[0, 0, 16, 0, 1, 0, 0, 0]);
+        body.extend_from_slice(&0xfed9_0000u64.to_le_bytes());
+        // RMRR: segment 0, 0x1000-0x1fff
+        body.extend_from_slice(&[1, 0, 24, 0, 0, 0, 0, 0]);
+        body.extend_from_slice(&0x1000u64.to_le_bytes());
+        body.extend_from_slice(&0x1fffu64.to_le_bytes());
+        // ATSR（type 2）
+        body.extend_from_slice(&[2, 0, 8, 0, 0, 0, 0, 0]);
+        let buf = table(b"DMAR", &body);
+        let dmar = unsafe { &*(buf.as_ptr() as *const Dmar) };
+
+        assert_eq!(dmar.host_address_width, 47);
+        let entries: Vec<_> = dmar.entries().collect();
+        assert_eq!(
+            entries,
+            [
+                DmarEntry::Drhd {
+                    flags: DRHD_INCLUDE_PCI_ALL,
+                    size: 0,
+                    segment: 0,
+                    register_base: 0xfed9_0000
+                },
+                DmarEntry::Rmrr {
+                    segment: 0,
+                    base: 0x1000,
+                    limit: 0x1fff
+                },
+                DmarEntry::Other { entry_type: 2 },
+            ]
+        );
+    }
+
+    #[test]
+    fn remove_root_table_entry_from_xsdt() {
+        let mut body = Vec::new();
+        for addr in [0x1000u64, 0x2000, 0x3000] {
+            body.extend_from_slice(&addr.to_le_bytes());
+        }
+        let mut buf = table(b"XSDT", &body);
+        let root = buf.as_mut_ptr() as *mut AcpiTableHeader;
+
+        assert!(unsafe { remove_root_table_entry(root, 8, 0x2000) });
+        let xsdt = unsafe { &*(buf.as_ptr() as *const Xsdt) };
+        assert_eq!(xsdt.entries().collect::<Vec<_>>(), [0x1000, 0x3000]);
+        assert!(calclate_checksum(xsdt));
+        // ないエントリは取り除かない
+        assert!(!unsafe { remove_root_table_entry(root, 8, 0x2000) });
+    }
+
+    #[test]
+    fn remove_root_table_entry_from_rsdt() {
+        let mut body = Vec::new();
+        for addr in [0x1000u32, 0x2000, 0x3000] {
+            body.extend_from_slice(&addr.to_le_bytes());
+        }
+        let mut buf = table(b"RSDT", &body);
+        let root = buf.as_mut_ptr() as *mut AcpiTableHeader;
+
+        assert!(unsafe { remove_root_table_entry(root, 4, 0x3000) });
+        let h = header(&buf);
+        assert_eq!(h.length as usize, 36 + 8);
+        let bytes = unsafe { core::slice::from_raw_parts(buf.as_ptr() as *const u8, 44) };
+        assert_eq!(&bytes[36..44], &[0, 0x10, 0, 0, 0, 0x20, 0, 0]);
+    }
+}
