@@ -121,6 +121,12 @@ extern "win64" fn main(boot_info: &BootInfo) {
     let online = unsafe { arch::x86_64::smp::start_aps(&cpus, xsdt, &memory_map, &layout) };
     println!("[smp] {} of {} APs online", online, cpus.apic_ids.len() - 1);
     let remapping_units = unsafe { arch::x86_64::vtd::discover(xsdt) };
+    unsafe {
+        arch::x86_64::vtd::hide_dmar(
+            &*(boot_info.acpi_rsdp_address as *const RootSystemDescriptionPointer),
+            xsdt,
+        )
+    };
 
     if let Err(e) = arch::x86_64::vmx::enable() {
         if matches!(e, arch::x86_64::vmx::VmxInitError::NotSupported) {
