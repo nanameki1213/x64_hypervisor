@@ -119,6 +119,8 @@ extern "win64" fn main(boot_info: &BootInfo) {
     );
     let online = unsafe { arch::x86_64::smp::start_aps(&cpus, xsdt, &memory_map, &layout) };
     println!("[smp] {} of {} APs online", online, cpus.apic_ids.len() - 1);
+    // TODO(#11): リマッピングユニットを有効にして、HV のメモリへの DMA を防ぐ
+    let _remapping_units = unsafe { arch::x86_64::vtd::discover(xsdt) };
 
     if let Err(e) = arch::x86_64::vmx::enable() {
         if matches!(e, arch::x86_64::vmx::VmxInitError::NotSupported) {
