@@ -4,6 +4,7 @@ pub mod idt;
 pub mod mtrr;
 pub mod smp;
 pub mod vmx;
+pub mod vtd;
 
 /// HV 自身の GDT / TSS / IDT を設定する。
 ///

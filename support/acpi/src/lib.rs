@@ -284,3 +284,77 @@ impl Madt {
         })
     }
 }
+
+/// DMAR（DMA Remapping Reporting Table、VT-d）。ヘッダの後ろに可変長の remapping structure が続く
+#[repr(packed)]
+#[repr(C)]
+pub struct Dmar {
+    pub header: AcpiTableHeader,
+    /// DMA で使える物理アドレスの幅 - 1
+    pub host_address_width: u8,
+    pub flags: u8,
+    pub reserved: [u8; 10],
+}
+
+impl AcpiTable for Dmar {
+    const SIGNATURE: &'static str = "DMAR";
+    fn header(&self) -> &AcpiTableHeader {
+        &self.header
+    }
+}
+
+/// DMAR の remapping structure のうち、HV が使うもの（device scope は今のところ読まない）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DmarEntry {
+    /// DMA Remapping Hardware Unit Definition（type 0）: リマッピングユニット 1 つ
+    Drhd {
+        flags: u8,
+        segment: u16,
+        /// レジスタ（MMIO）の物理アドレス
+        register_base: u64,
+    },
+    /// Reserved Memory Region Reporting（type 1）: BIOS が DMA に使う領域。`limit` は末尾を含む
+    Rmrr { segment: u16, base: u64, limit: u64 },
+    /// それ以外（ATSR、RHSA など）
+    Other { entry_type: u16 },
+}
+
+/// DRHD の flags: セグメントのうち、他の DRHD の device scope にないすべての PCI デバイスを受け持つ
+pub const DRHD_INCLUDE_PCI_ALL: u8 = 1 << 0;
+
+impl Dmar {
+    pub fn entries(&self) -> impl Iterator<Item = DmarEntry> + '_ {
+        let base = self as *const Dmar as *const u8;
+        let end = self.header.length as usize;
+        let mut offset = core::mem::size_of::<Dmar>();
+        core::iter::from_fn(move || {
+            if offset + 4 > end {
+                return None;
+            }
+            let read_u8 = |o: usize| unsafe { *base.add(offset + o) };
+            let read_u16 =
+                |o: usize| unsafe { core::ptr::read_unaligned(base.add(offset + o) as *const u16) };
+            let read_u64 =
+                |o: usize| unsafe { core::ptr::read_unaligned(base.add(offset + o) as *const u64) };
+            let (entry_type, len) = (read_u16(0), read_u16(2) as usize);
+            if len < 4 || offset + len > end {
+                return None;
+            }
+            let entry = match entry_type {
+                0 if len >= 16 => DmarEntry::Drhd {
+                    flags: read_u8(4),
+                    segment: read_u16(6),
+                    register_base: read_u64(8),
+                },
+                1 if len >= 24 => DmarEntry::Rmrr {
+                    segment: read_u16(6),
+                    base: read_u64(8),
+                    limit: read_u64(16),
+                },
+                _ => DmarEntry::Other { entry_type },
+            };
+            offset += len;
+            Some(entry)
+        })
+    }
+}
