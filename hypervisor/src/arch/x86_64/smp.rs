@@ -187,7 +187,7 @@ extern "C" fn ap_entry(start: &'static ApStart) -> ! {
     let ept = *MANAGEMENT_VM_EPT.wait();
     let config = GuestConfig {
         // BSP と同じく、管理 VM の syscall をフックする（linux::prepare）
-        syscall_hook: true,
+        syscall_hook: crate::config::get().syscall_hook,
         ..GuestConfig::wait_for_sipi()
     };
     let mut vcpu = Vcpu::new(&config, ept);

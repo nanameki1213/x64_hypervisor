@@ -23,6 +23,7 @@
 ESP の `hypervisor.cfg`（`hypervisor/src/config.rs`）で切り替える。リポジトリの `hypervisor.cfg` は出さない設定（`cargo xtask build` が ESP にコピーする）。
 
 ```
+syscall_hook = on         # フックするか（既定 on）。off なら syscall で VM exit しない（性能の比較用）
 syscall_log = on          # 出すか（既定 off）
 syscall_filter = 59,231   # 出す syscall 番号（カンマ区切り）。空なら全部
 ```
