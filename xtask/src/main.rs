@@ -367,14 +367,17 @@ fn test() -> Result<(), DynError> {
         "none",
         "-monitor",
         "none",
+        // COM1（管理 VM のコンソール）: 出力はログファイルに書き、入力は stdin から送る（poweroff の確認に使う）
+        "-chardev",
+        &format!("stdio,id=guest,signal=off,logfile={}", GUEST_LOG),
         "-serial",
-        &format!("file:{}", GUEST_LOG),
+        "chardev:guest",
     ]);
     qemu_command.args(hv_serial_args());
 
     let mut child = qemu_command
-        .stdin(Stdio::null())
-        .stdout(Stdio::inherit())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
         .stderr(Stdio::inherit())
         .spawn()?;
 
@@ -416,6 +419,12 @@ fn test() -> Result<(), DynError> {
             break Err(format!("timed out after {}s", timeout.as_secs()));
         }
         thread::sleep(Duration::from_millis(100));
+    };
+
+    // 管理 VM のシェルが起動したら、poweroff で QEMU が正常に終了することを確かめる
+    let result = match result {
+        Ok(true) => check_poweroff(&mut child).map(|()| true),
+        other => other,
     };
 
     let _ = child.kill();
@@ -552,6 +561,41 @@ fn check_all_cpus_in_guest(hv_log: &str, guest_log: &str) -> Result<(), String> 
         "管理 VM が {} CPU すべてで動いていることを確認しました（AP の SIPI exit: {}）",
         cpus, sipis
     );
+    Ok(())
+}
+
+/// 管理 VM のシェルに `poweroff -f` を送り、QEMU が正常に終了するのを待つ。
+/// ACPI の S5（PM1a_CNT への書き込み）が HV を素通しして QEMU に届いていることの確認になる
+fn check_poweroff(child: &mut std::process::Child) -> Result<(), String> {
+    const POWEROFF_TIMEOUT: Duration = Duration::from_secs(10);
+    let stdin = child.stdin.as_mut().ok_or("QEMU has no stdin")?;
+    stdin
+        .write_all(b"poweroff -f\n")
+        .and_then(|()| stdin.flush())
+        .map_err(|e| format!("failed to send poweroff to the management VM: {}", e))?;
+
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(status)) => return Err(format!("QEMU exited with {} after poweroff", status)),
+            Ok(None) if start.elapsed() > POWEROFF_TIMEOUT => {
+                return Err(format!(
+                    "QEMU did not exit within {}s after poweroff",
+                    POWEROFF_TIMEOUT.as_secs()
+                ));
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(100)),
+            Err(e) => return Err(format!("failed to wait for QEMU: {}", e)),
+        }
+    }
+    let guest =
+        String::from_utf8_lossy(&fs::read(project_root().join(GUEST_LOG)).unwrap_or_default())
+            .into_owned();
+    if !guest.contains("reboot: Power down") {
+        return Err("QEMU exited, but the management VM did not report power down".into());
+    }
+    eprintln!("管理 VM の poweroff で QEMU が終了することを確認しました");
     Ok(())
 }
 
