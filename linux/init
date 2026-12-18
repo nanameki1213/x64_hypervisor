@@ -22,5 +22,7 @@ rx_after=$(cat /sys/class/net/eth1/statistics/rx_packets)
 echo "[guest] network: eth0 -> eth1 frames: $((rx_after - rx_before))"
 # HV の syscall フックの確認用。起動テストは kill(4242, 0) が HV のログに出ることを確かめる（TEST_KILL_PID）
 kill -0 4242 2>/dev/null
+# HV の hypercall（linux/x64hv）。起動テストは ABI のバージョンを確かめる（GUEST_HV_VERSION_PREFIX）
+insmod /lib/x64hv.ko && echo "[guest] hv abi version: $(cat /sys/kernel/x64hv/version)"
 echo "[guest] initramfs ok"
 exec setsid cttyhack sh

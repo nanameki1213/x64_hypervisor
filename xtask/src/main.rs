@@ -131,6 +131,8 @@ const GUEST_DISK_PREFIX: &str = "[guest] read from sda: ";
 const GUEST_DISK_READ_BYTES: u64 = 1 << 20;
 /// 管理 VM の eth0 から送り、eth1 が受け取ったフレームの数（linux/init が出す）
 const GUEST_NETWORK_PREFIX: &str = "[guest] network: eth0 -> eth1 frames: ";
+/// 管理 VM が x64hv（kernel module）経由で取得した HV の ABI のバージョン（linux/init が出す）
+const GUEST_HV_VERSION_PREFIX: &str = "[guest] hv abi version: ";
 /// 起動テストで使う HV の設定。kill（62）の syscall だけをログに出す
 const TEST_HV_CONFIG: &str = "syscall_log = on\nsyscall_filter = 62\n";
 /// linux/init が `kill -0` を送る PID（syscall のログの第 1 引数として確かめる）
@@ -495,7 +497,8 @@ fn test() -> Result<(), DynError> {
         check_hv_serial_hidden(&guest)?;
         check_disk_read(&guest)?;
         check_network(&guest)?;
-        check_syscall_log(&log)
+        check_syscall_log(&log)?;
+        check_hv_version(&guest)
     });
 
     match result {
@@ -767,6 +770,27 @@ fn check_syscall_log(hv_log: &str) -> Result<(), String> {
     eprintln!(
         "HV が管理 VM の syscall を記録できることを確認しました: {}",
         line
+    );
+    Ok(())
+}
+
+/// 管理 VM の kernel module（linux/x64hv）が hypercall で HV の ABI のバージョンを取得できたか確かめる
+fn check_hv_version(guest_log: &str) -> Result<(), String> {
+    let expected = format!("{}.{}", hvabi::ABI_VERSION_MAJOR, hvabi::ABI_VERSION_MINOR);
+    let version = guest_log
+        .lines()
+        .find_map(|l| l.strip_prefix(GUEST_HV_VERSION_PREFIX))
+        .map(str::trim)
+        .ok_or("the management VM did not report the HV's ABI version (x64hv)")?;
+    if version != expected {
+        return Err(format!(
+            "the management VM got ABI version {}, expected {}",
+            version, expected
+        ));
+    }
+    eprintln!(
+        "管理 VM から hypercall で HV の ABI のバージョン（{}）を取得できることを確認しました",
+        version
     );
     Ok(())
 }
