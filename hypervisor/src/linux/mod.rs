@@ -11,10 +11,11 @@ use core::ops::Range;
 
 use boot_info::LinuxImage;
 use console::println;
+use spin::Mutex;
 
 use crate::arch::x86_64::smp;
 use crate::arch::x86_64::vmx::StopReason;
-use crate::arch::x86_64::vmx::ept;
+use crate::arch::x86_64::vmx::ept::Ept;
 use crate::arch::x86_64::vmx::vcpu::{DescriptorTable, GuestConfig, Vcpu};
 use crate::mm::{
     self, EfiMemoryMap, MemoryLayout, PAGE_SIZE_1G, PAGE_SIZE_2M, PAGE_SIZE_4K, RangeSet,
@@ -403,11 +404,9 @@ pub fn boot(
     rsdp: u64,
     memory_map: &EfiMemoryMap,
     layout: &MemoryLayout,
+    ept: &'static Mutex<Ept>,
 ) -> Result<StopReason, LinuxBootError> {
     let prepared = prepare(image, rsdp, memory_map, layout)?;
-    let ept = ept::management_vm(layout)
-        .expect("EPT is not supported")
-        .into_shared();
     // AP は管理 VM の vCPU として、Linux が SIPI を送るのを待つ
     smp::MANAGEMENT_VM_EPT.call_once(|| ept);
     smp::wait_for_aps_in_guest();

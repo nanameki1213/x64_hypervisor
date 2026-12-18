@@ -309,6 +309,8 @@ pub enum DmarEntry {
     /// DMA Remapping Hardware Unit Definition（type 0）: リマッピングユニット 1 つ
     Drhd {
         flags: u8,
+        /// レジスタの大きさ（bit 3:0 = N で 2^N ページ。古い DMAR では 0 = 1 ページ）
+        size: u8,
         segment: u16,
         /// レジスタ（MMIO）の物理アドレス
         register_base: u64,
@@ -343,6 +345,7 @@ impl Dmar {
             let entry = match entry_type {
                 0 if len >= 16 => DmarEntry::Drhd {
                     flags: read_u8(4),
+                    size: read_u8(5),
                     segment: read_u16(6),
                     register_base: read_u64(8),
                 },

@@ -91,6 +91,16 @@ impl Ept {
         })
     }
 
+    /// PML4 の物理アドレス（VT-d の second-level のページテーブルとして共有する）
+    pub fn pml4(&self) -> u64 {
+        self.pml4
+    }
+
+    /// 2MiB / 1GiB のページを使うか（VT-d と共有するときは、VT-d も対応している必要がある）
+    pub fn large_pages(&self) -> (bool, bool) {
+        (self.page_2m, self.page_1g)
+    }
+
     /// VMCS の EPT_POINTER に設定する値（WB、4 段、A/D フラグなし）
     pub fn eptp(&self) -> u64 {
         self.pml4 | mtrr::WB as u64 | (3 << 3)
@@ -246,9 +256,11 @@ pub fn initial_identity_range(layout: &MemoryLayout) -> Range<u64> {
     0..align_up(layout.memory_map_top.max(4 * PAGE_SIZE_1G), PAGE_SIZE_1G)
 }
 
-/// 管理 VM 用の EPT。HV のメモリ以外を恒等マップする
-pub fn management_vm(layout: &MemoryLayout) -> Result<Ept, EptError> {
-    let mut ept = Ept::new(&layout.reserved())?;
+/// 管理 VM 用の EPT。HV のメモリと `extra_holes`（VT-d のレジスタなど、HV が持つ MMIO）以外を恒等マップする
+pub fn management_vm(layout: &MemoryLayout, extra_holes: &[Range<u64>]) -> Result<Ept, EptError> {
+    let mut holes = layout.reserved().to_vec();
+    holes.extend_from_slice(extra_holes);
+    let mut ept = Ept::new(&holes)?;
     ept.map_identity(initial_identity_range(layout));
     Ok(ept)
 }

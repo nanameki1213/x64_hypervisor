@@ -12,6 +12,7 @@ use core::arch::global_asm;
 use core::panic::PanicInfo;
 use core::ptr::NonNull;
 
+use alloc::vec::Vec;
 use spin::Mutex;
 
 mod arch;
@@ -119,8 +120,7 @@ extern "win64" fn main(boot_info: &BootInfo) {
     );
     let online = unsafe { arch::x86_64::smp::start_aps(&cpus, xsdt, &memory_map, &layout) };
     println!("[smp] {} of {} APs online", online, cpus.apic_ids.len() - 1);
-    // TODO(#11): リマッピングユニットを有効にして、HV のメモリへの DMA を防ぐ
-    let _remapping_units = unsafe { arch::x86_64::vtd::discover(xsdt) };
+    let remapping_units = unsafe { arch::x86_64::vtd::discover(xsdt) };
 
     if let Err(e) = arch::x86_64::vmx::enable() {
         if matches!(e, arch::x86_64::vmx::VmxInitError::NotSupported) {
@@ -138,11 +138,24 @@ extern "win64" fn main(boot_info: &BootInfo) {
         );
         halt_loop();
     }
+
+    // 管理 VM の EPT。VT-d のレジスタも HV が持つので、管理 VM からは触れないようにする
+    let vtd_registers: Vec<_> = remapping_units.iter().map(|u| u.register_range()).collect();
+    let ept = arch::x86_64::vmx::ept::management_vm(&layout, &vtd_registers)
+        .expect("EPT is not supported");
+    // デバイスの DMA も同じ変換にして、HV のメモリへの DMA を防ぐ
+    if let Err(e) = arch::x86_64::vtd::enable(&remapping_units, &ept) {
+        println!(
+            "[vtd] warning: DMA remapping is not enabled ({:?}); devices can access HV memory",
+            e
+        );
+    }
     match linux::boot(
         &boot_info.linux,
         boot_info.acpi_rsdp_address,
         &memory_map,
         &layout,
+        ept.into_shared(),
     ) {
         Ok(reason) => println!("{}: {:?}", GUEST_STOPPED_MARKER, reason),
         Err(e) => panic!("failed to boot the management VM: {:?}", e),
