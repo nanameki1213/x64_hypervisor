@@ -7,6 +7,7 @@ use console::println;
 use super::ept::ViolationError;
 use super::guest_fixed_bits;
 use super::guest_mem::{self, GuestMemory};
+use super::hypercall;
 use super::syscall;
 use super::vcpu::{self, GuestConfig, GuestRegs, Vcpu};
 use super::vmcs::{self, field};
@@ -16,10 +17,6 @@ use crate::arch::x86_64::cpu::{self, CR4_VMXE};
 pub const HV_SIGNATURE: &[u8; 12] = b"x64-hv-thin\0";
 const HV_CPUID_LEAF_BASE: u32 = 0x4000_0000;
 const HV_CPUID_LEAF_MAX: u32 = 0x4000_0000;
-
-/// 未定義の hypercall の戻り値
-/// TODO(#12): Hypercall ABI を決めたらエラーコード体系を置き換える
-pub const HYPERCALL_UNSUPPORTED: u64 = u64::MAX;
 
 pub enum ExitAction {
     Resume,
@@ -243,8 +240,7 @@ fn handle_vmcall(regs: &mut GuestRegs) -> ExitAction {
         inject_hw_exception(VECTOR_UD, None);
         return ExitAction::Resume;
     }
-    // TODO(#12): Hypercall ABI を決めて実装する
-    regs.rax = HYPERCALL_UNSUPPORTED;
+    hypercall::dispatch(regs);
     skip_instruction();
     ExitAction::Resume
 }

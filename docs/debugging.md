@@ -35,7 +35,7 @@ OVMF は ConOut をすべてのシリアルに出すので、ブートローダ�
 
 - HV は VMX を有効にし、`vmx/selftest.rs` で次を確認してから `[hypervisor] boot ok` を出す
   - 管理 VM 用の EPT で HV のメモリがマップされておらず、それ以外が恒等マップされていること
-  - 最小のテストゲストで CPUID / VMCALL / CR4 / XSETBV の exit 処理、EPT の遅延マップ、HV のヒープへのアクセスが EPT violation で止められること（このときゲスト状態のダンプが出るが、想定どおりの動作）
+  - 最小のテストゲストで CPUID / VMCALL（未定義の hypercall が `HV_ENOSYS`、`HV_GET_VERSION` が ABI のバージョンを返すこと）/ CR4 / XSETBV の exit 処理、EPT の遅延マップ、HV のヒープへのアクセスが EPT violation で止められること（このときゲスト状態のダンプが出るが、想定どおりの動作）
 - HV のログに `[hypervisor] boot ok` が出れば成功
 - 管理 VM のコンソール（COM1）の出力は `guest.log` に書き、入力は xtask から送る
 - ESP に管理 VM のカーネル（`esp/bzImage`、`cargo xtask linux` が置く）があれば、さらに次を確認する

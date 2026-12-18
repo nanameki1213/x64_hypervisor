@@ -28,15 +28,19 @@ const CHECK_CR4_VMXE_HIDDEN: u64 = 1 << 4;
 /// XSAVE 非対応の CPU では実行せずに立てる
 const CHECK_XSETBV: u64 = 1 << 5;
 const CHECK_LAZY_MAP: u64 = 1 << 6;
+const CHECK_HYPERCALL_VERSION: u64 = 1 << 7;
 const ALL_CHECKS: u64 = CHECK_HV_SIGNATURE
     | CHECK_VMX_HIDDEN
     | CHECK_HYPERVISOR_BIT
     | CHECK_VMCALL_UNSUPPORTED
     | CHECK_CR4_VMXE_HIDDEN
     | CHECK_XSETBV
-    | CHECK_LAZY_MAP;
+    | CHECK_LAZY_MAP
+    | CHECK_HYPERCALL_VERSION;
 
 const GUEST_STACK_SIZE: usize = 0x2000;
+/// テストゲストが呼ぶ、定義されていない hypercall 番号
+const UNKNOWN_HYPERCALL: u64 = 0xffff;
 
 #[repr(C, align(16))]
 struct GuestStack([u8; GUEST_STACK_SIZE]);
@@ -75,12 +79,18 @@ vmx_selftest_guest:
     jnc   3f
     or    $0x4, %r12
 3:
-    xor   %eax, %eax
+    mov   ${unknown_hypercall}, %eax
     vmcall
-    cmp   $-1, %rax
+    cmp   ${enosys}, %rax
     jne   4f
     or    $0x8, %r12
 4:
+    mov   ${get_version}, %eax
+    vmcall
+    cmp   ${abi_version}, %rax
+    jne   41f
+    or    $0x80, %r12
+41:
     mov   %cr4, %rax
     bt    $13, %rax
     jc    5f
@@ -116,6 +126,10 @@ vmx_selftest_guest:
     hlt
     jmp   9b
 "#,
+    unknown_hypercall = const UNKNOWN_HYPERCALL,
+    enosys = const hvabi::error::ENOSYS,
+    get_version = const hvabi::nr::GET_VERSION,
+    abi_version = const hvabi::ABI_VERSION,
     options(att_syntax)
 );
 

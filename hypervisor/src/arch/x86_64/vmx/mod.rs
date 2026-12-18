@@ -3,6 +3,7 @@
 pub mod ept;
 mod exit;
 mod guest_mem;
+mod hypercall;
 mod io;
 pub use exit::StopReason;
 pub mod selftest;
