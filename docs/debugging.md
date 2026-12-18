@@ -37,10 +37,13 @@ OVMF は ConOut をすべてのシリアルに出すので、ブートローダ�
   - 管理 VM 用の EPT で HV のメモリがマップされておらず、それ以外が恒等マップされていること
   - 最小のテストゲストで CPUID / VMCALL / CR4 / XSETBV の exit 処理、EPT の遅延マップ、HV のヒープへのアクセスが EPT violation で止められること（このときゲスト状態のダンプが出るが、想定どおりの動作）
 - HV のログに `[hypervisor] boot ok` が出れば成功
+- 管理 VM のコンソール（COM1）の出力は `guest.log` に書き、入力は xtask から送る
 - ESP に管理 VM のカーネル（`esp/bzImage`、`cargo xtask linux` が置く）があれば、さらに次を確認する
   - 管理 VM のコンソール（`guest.log`）に `[guest] initramfs ok`（`linux/init` が出す）が出ること
   - 管理 VM から見た e820 で、HV のメモリ（HV のログの `[mm]` 行の image / heap）が usable になっていないこと
   - 管理 VM から見えるオンラインの CPU 数（`linux/init` が出す `[guest] online CPUs: N`）が、HV が起動した CPU 数（`[smp] N CPUs`）と一致し、AP ごとに HV が SIPI の VM exit（`[vmx] SIPI ...`）を処理していること。SMP の確認には `--smp 4` などを付ける
+  - 管理 VM が HV のログ用シリアル（COM2、`0x2f8`）を UART として見つけていないこと
+  - 最後に管理 VM のシェルへ `poweroff -f` を送り、10 秒以内に QEMU が正常に終了すること（ACPI の S5 が HV を素通しして届いていること）
 - `[PANIC]` か `[EXCEPTION]`、`[hypervisor] management VM stopped`（管理 VM が止まった）、管理 VM の `Kernel panic` が出るか、タイムアウト（デフォルト 60 秒、`--timeout` で変更）になれば失敗
 - `--allow-no-vmx`: CPU が VMX に対応していない場合、HV が `[hypervisor] VMX is not available on this CPU` を出した時点で成功とする
   - GitHub Actions のランナーは KVM は使えるが nested VMX は使えないため、CI ではこれを付けて VMX の手前までを確認している
