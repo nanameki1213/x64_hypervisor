@@ -44,6 +44,7 @@ OVMF は ConOut をすべてのシリアルに出すので、ブートローダ�
   - 管理 VM から見えるオンラインの CPU 数（`linux/init` が出す `[guest] online CPUs: N`）が、HV が起動した CPU 数（`[smp] N CPUs`）と一致し、AP ごとに HV が SIPI の VM exit（`[vmx] SIPI ...`）を処理していること。SMP の確認には `--smp 4` などを付ける
   - 管理 VM が HV のログ用シリアル（COM2、`0x2f8`）を UART として見つけていないこと
   - 管理 VM が AHCI のディスク（ESP、`sda`）から 1MiB 読めること（`linux/init` が出す `[guest] read from sda: N bytes`）。パススルーしたデバイスの DMA と MSI の確認になる
+  - 管理 VM の 2 枚の NIC（QEMU の同じ hub につないだ e1000e）の間で、eth0 から送った ARP が eth1 に届くこと（`[guest] network: eth0 -> eth1 frames: N`）。外部のネットワークや slirp には依存しない
   - 最後に管理 VM のシェルへ `poweroff -f` を送り、10 秒以内に QEMU が正常に終了すること（ACPI の S5 が HV を素通しして届いていること）
 - `[PANIC]` か `[EXCEPTION]`、`[hypervisor] management VM stopped`（管理 VM が止まった）、管理 VM の `Kernel panic` が出るか、タイムアウト（デフォルト 60 秒、`--timeout` で変更）になれば失敗
 - `--allow-no-vmx`: CPU が VMX に対応していない場合、HV が `[hypervisor] VMX is not available on this CPU` を出した時点で成功とする
