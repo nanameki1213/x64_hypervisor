@@ -20,5 +20,7 @@ rx_before=$(cat /sys/class/net/eth1/statistics/rx_packets)
 arping -q -I eth0 -c 1 -w 1 10.0.0.2
 rx_after=$(cat /sys/class/net/eth1/statistics/rx_packets)
 echo "[guest] network: eth0 -> eth1 frames: $((rx_after - rx_before))"
+# HV の syscall フックの確認用。起動テストは kill(4242, 0) が HV のログに出ることを確かめる（TEST_KILL_PID）
+kill -0 4242 2>/dev/null
 echo "[guest] initramfs ok"
 exec setsid cttyhack sh

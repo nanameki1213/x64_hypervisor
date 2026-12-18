@@ -127,6 +127,10 @@ const GUEST_DISK_PREFIX: &str = "[guest] read from sda: ";
 const GUEST_DISK_READ_BYTES: u64 = 1 << 20;
 /// 管理 VM の eth0 から送り、eth1 が受け取ったフレームの数（linux/init が出す）
 const GUEST_NETWORK_PREFIX: &str = "[guest] network: eth0 -> eth1 frames: ";
+/// 起動テストで使う HV の設定。kill（62）の syscall だけをログに出す
+const TEST_HV_CONFIG: &str = "syscall_log = on\nsyscall_filter = 62\n";
+/// linux/init が `kill -0` を送る PID（syscall のログの第 1 引数として確かめる）
+const TEST_KILL_PID: u64 = 4242;
 /// 起動テストを即座に失敗させる管理 VM のコンソールの文字列
 const GUEST_FAILURE_MARKERS: [&str; 1] = ["Kernel panic"];
 const DEFAULT_TEST_TIMEOUT_SECS: u64 = 60;
@@ -397,6 +401,8 @@ fn test() -> Result<(), DynError> {
     ]);
     qemu_command.args(hv_serial_args());
 
+    // テストの間だけ ESP の hypervisor.cfg を差し替える（終わったらリポジトリの設定に戻す）
+    let _hv_config = TestHvConfig::install()?;
     let mut child = qemu_command
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -473,7 +479,8 @@ fn test() -> Result<(), DynError> {
         check_all_cpus_in_guest(&log, &guest)?;
         check_hv_serial_hidden(&guest)?;
         check_disk_read(&guest)?;
-        check_network(&guest)
+        check_network(&guest)?;
+        check_syscall_log(&log)
     });
 
     match result {
@@ -662,6 +669,44 @@ fn check_network(guest_log: &str) -> Result<(), String> {
     eprintln!(
         "管理 VM の NIC 間でフレームが届くことを確認しました（eth0 -> eth1: {}）",
         frames
+    );
+    Ok(())
+}
+
+/// 起動テストの間だけ ESP の hypervisor.cfg を TEST_HV_CONFIG にする
+struct TestHvConfig;
+
+impl TestHvConfig {
+    fn install() -> Result<Self, DynError> {
+        fs::write(project_root().join("esp/hypervisor.cfg"), TEST_HV_CONFIG)?;
+        Ok(TestHvConfig)
+    }
+}
+
+impl Drop for TestHvConfig {
+    fn drop(&mut self) {
+        let _ = fs::copy(
+            project_root().join("hypervisor.cfg"),
+            project_root().join("esp/hypervisor.cfg"),
+        );
+    }
+}
+
+/// linux/init の `kill -0 4242` が、HV の syscall のログに出ているか確かめる
+fn check_syscall_log(hv_log: &str) -> Result<(), String> {
+    let expected = format!("nr=62 args=[{:#x}, 0x0,", TEST_KILL_PID);
+    let line = hv_log
+        .lines()
+        .find(|l| l.starts_with("[syscall] ") && l.contains(&expected))
+        .ok_or_else(|| {
+            format!(
+                "the HV did not log kill({}, 0) from the management VM",
+                TEST_KILL_PID
+            )
+        })?;
+    eprintln!(
+        "HV が管理 VM の syscall を記録できることを確認しました: {}",
+        line
     );
     Ok(())
 }
