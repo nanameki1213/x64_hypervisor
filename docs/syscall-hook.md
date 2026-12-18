@@ -40,7 +40,19 @@ syscall のエミュレート時に、1 回につき 1 行を HV のログに出
 
 ## 性能
 
-syscall と sysret のたびに VM exit が起きるので遅い。性能を測ったうえで、他の方式（EPT の実行フック、LSTAR の差し替え）を検討する（#13）。
+syscall と sysret のたびに VM exit が起きるので遅い。
+
+`cargo xtask bench` で、`syscall_hook = off` と `on` で 1 回ずつ起動し、管理 VM で `dd if=/dev/zero of=/dev/null bs=1 count=N`（read と write を N 回ずつ）の実行時間を比べられる（`--count` で N を変える。`--smp` などは test と同じ）。
+
+nested KVM 上での測定例（N = 100000、`--smp 4`）:
+
+| syscall_hook | dd の実行時間 | syscall 1 回あたり |
+|---|---|---|
+| off | 0.01 s | 0.05 µs |
+| on | 6.11 s | 30.55 µs |
+
+- nested なので、VM exit のたびに L0 の KVM も経由する。実機ではもっと小さくなるはず
+- off の値は busybox の `time` の分解能（0.01 秒）に近いので目安性能を測ったうえで、他の方式（EPT の実行フック、LSTAR の差し替え）を検討する（#13）。
 
 ## 今のところの制限
 

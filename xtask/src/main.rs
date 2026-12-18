@@ -2,7 +2,7 @@ use std::{
     env, fs,
     io::Write,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -11,6 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod bench;
 mod linux;
 
 type DynError = Box<dyn std::error::Error>;
@@ -29,6 +30,7 @@ fn try_main() -> Result<(), DynError> {
         Some("linux") => linux::build()?,
         Some("run") => run()?,
         Some("test") => test()?,
+        Some("bench") => bench::run()?,
         Some("help") | Some("-h") | Some("--help") => print_help(),
         _ => {
             print_help();
@@ -364,6 +366,28 @@ fn follow_hv_log(done: &AtomicBool) {
     }
 }
 
+/// QEMU を headless で起動する。HV のログは HV_LOG に、管理 VM のコンソール（COM1）の出力は
+/// GUEST_LOG に書き、COM1 への入力は戻り値の stdin から送る
+fn spawn_headless(opts: &QemuOptions) -> Result<Child, DynError> {
+    let mut qemu_command = qemu_command(opts)?;
+    qemu_command.args([
+        "-display",
+        "none",
+        "-monitor",
+        "none",
+        "-chardev",
+        &format!("stdio,id=guest,signal=off,logfile={}", GUEST_LOG),
+        "-serial",
+        "chardev:guest",
+    ]);
+    qemu_command.args(hv_serial_args());
+    Ok(qemu_command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .spawn()?)
+}
+
 /// headless で起動し、HV のログに BOOT_OK_MARKER が出れば成功とする。
 /// ESP に管理 VM のカーネルがあれば、さらに管理 VM のコンソールに GUEST_OK_MARKER が出るまで待つ
 fn test() -> Result<(), DynError> {
@@ -387,27 +411,9 @@ fn test() -> Result<(), DynError> {
         }
     }
 
-    let mut qemu_command = qemu_command(&opts)?;
-    qemu_command.args([
-        "-display",
-        "none",
-        "-monitor",
-        "none",
-        // COM1（管理 VM のコンソール）: 出力はログファイルに書き、入力は stdin から送る（poweroff の確認に使う）
-        "-chardev",
-        &format!("stdio,id=guest,signal=off,logfile={}", GUEST_LOG),
-        "-serial",
-        "chardev:guest",
-    ]);
-    qemu_command.args(hv_serial_args());
-
     // テストの間だけ ESP の hypervisor.cfg を差し替える（終わったらリポジトリの設定に戻す）
-    let _hv_config = TestHvConfig::install()?;
-    let mut child = qemu_command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::inherit())
-        .spawn()?;
+    let _hv_config = EspHvConfig::install(TEST_HV_CONFIG)?;
+    let mut child = spawn_headless(&opts)?;
 
     let expect_guest = project_root().join("esp").join(linux::ESP_KERNEL).exists();
     if expect_guest {
@@ -597,7 +603,7 @@ fn check_all_cpus_in_guest(hv_log: &str, guest_log: &str) -> Result<(), String> 
 
 /// 管理 VM のシェルに `poweroff -f` を送り、QEMU が正常に終了するのを待つ。
 /// ACPI の S5（PM1a_CNT への書き込み）が HV を素通しして QEMU に届いていることの確認になる
-fn check_poweroff(child: &mut std::process::Child) -> Result<(), String> {
+fn check_poweroff(child: &mut Child) -> Result<(), String> {
     const POWEROFF_TIMEOUT: Duration = Duration::from_secs(10);
     let stdin = child.stdin.as_mut().ok_or("QEMU has no stdin")?;
     stdin
@@ -673,17 +679,17 @@ fn check_network(guest_log: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// 起動テストの間だけ ESP の hypervisor.cfg を TEST_HV_CONFIG にする
-struct TestHvConfig;
+/// ESP の hypervisor.cfg を一時的に差し替える。drop でリポジトリの hypervisor.cfg に戻す
+struct EspHvConfig;
 
-impl TestHvConfig {
-    fn install() -> Result<Self, DynError> {
-        fs::write(project_root().join("esp/hypervisor.cfg"), TEST_HV_CONFIG)?;
-        Ok(TestHvConfig)
+impl EspHvConfig {
+    fn install(text: &str) -> Result<Self, DynError> {
+        fs::write(project_root().join("esp/hypervisor.cfg"), text)?;
+        Ok(EspHvConfig)
     }
 }
 
-impl Drop for TestHvConfig {
+impl Drop for EspHvConfig {
     fn drop(&mut self) {
         let _ = fs::copy(
             project_root().join("hypervisor.cfg"),
@@ -744,9 +750,10 @@ Commands:
                      COM1（管理 VM）は端末に、COM2（HV）は {hv_log} に出力し、端末にも [hv] 付きで表示する
   test [OPTION]      QEMU を headless で起動し、HV の起動完了を確認する（CI 用）
                      esp/bzImage があれば、管理 VM の initramfs のシェルが起動するまで確認する
+  bench [OPTION]     syscall フックの有無で、管理 VM の syscall の速さを比べる（esp/bzImage が必要）
   help               このヘルプを表示する
 
-Common Options (run / test):
+Common Options (run / test / bench):
   --no-kvm           /dev/kvm があっても TCG で起動する
   --smp <N>          CPU 数を指定する
   --iommu            intel-iommu を有効にする
@@ -760,11 +767,15 @@ test Options:
   --timeout <SECS>   起動完了を待つ秒数（デフォルト {timeout}）
   --allow-no-vmx     VMX が使えない環境では、HV が VMX を有効にする手前まで起動すれば成功とする（CI 用）
 
+bench Options:
+  --count <N>        dd で read / write する回数（デフォルト {count}）
+
 Environment:
   OVMF_CODE / OVMF_VARS  OVMF のパスを上書きする（デフォルトは edk2 のビルド成果物）
   XTASK_LINUX_DIR        linux のソースの展開先とビルドディレクトリ（デフォルトは build/linux）
   BUSYBOX                initramfs に入れる静的リンクの busybox（デフォルトは PATH から探す）",
         hv_log = HV_LOG,
         timeout = DEFAULT_TEST_TIMEOUT_SECS,
+        count = bench::DEFAULT_COUNT,
     );
 }
