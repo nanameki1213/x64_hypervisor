@@ -439,7 +439,8 @@ fn test() -> Result<(), DynError> {
         let log = fs::read_to_string(&hv_log).unwrap_or_default();
         let guest = String::from_utf8_lossy(&fs::read(&guest_log).unwrap_or_default()).into_owned();
         check_hv_memory_hidden(&log, &guest)?;
-        check_all_cpus_in_guest(&log, &guest)
+        check_all_cpus_in_guest(&log, &guest)?;
+        check_hv_serial_hidden(&guest)
     });
 
     match result {
@@ -551,6 +552,19 @@ fn check_all_cpus_in_guest(hv_log: &str, guest_log: &str) -> Result<(), String> 
         "管理 VM が {} CPU すべてで動いていることを確認しました（AP の SIPI exit: {}）",
         cpus, sipis
     );
+    Ok(())
+}
+
+/// HV のログ用シリアル（COM2）が管理 VM から見えていないか確かめる。
+/// 見えていると、Linux が ttyS として初期化して HV のログと衝突する
+fn check_hv_serial_hidden(guest_log: &str) -> Result<(), String> {
+    if let Some(line) = guest_log.lines().find(|l| l.contains("at I/O 0x2f8")) {
+        return Err(format!(
+            "the management VM found the HV's serial port (COM2): {}",
+            line.trim()
+        ));
+    }
+    eprintln!("HV のログ用シリアル（COM2）が管理 VM から見えていないことを確認しました");
     Ok(())
 }
 

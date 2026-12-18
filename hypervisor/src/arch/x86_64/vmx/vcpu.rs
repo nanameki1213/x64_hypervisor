@@ -254,6 +254,7 @@ pub struct Vcpu {
 // （なし: 外部割り込みと NMI はゲストに直接届ける）
 // primary processor-based
 const CPU_HLT_EXITING: u32 = 1 << 7;
+const CPU_USE_IO_BITMAPS: u32 = 1 << 25;
 const CPU_USE_MSR_BITMAPS: u32 = 1 << 28;
 const CPU_ACTIVATE_SECONDARY: u32 = 1 << 31;
 // secondary processor-based
@@ -489,7 +490,8 @@ impl Vcpu {
             0,
             0,
         );
-        let mut primary_required = CPU_USE_MSR_BITMAPS | CPU_ACTIVATE_SECONDARY;
+        let mut primary_required =
+            CPU_USE_IO_BITMAPS | CPU_USE_MSR_BITMAPS | CPU_ACTIVATE_SECONDARY;
         if config.hlt_exiting {
             primary_required |= CPU_HLT_EXITING;
         }
@@ -541,6 +543,9 @@ impl Vcpu {
         vmcs::write(field::VM_EXIT_MSR_LOAD_COUNT, 0);
         vmcs::write(field::VM_ENTRY_MSR_LOAD_COUNT, 0);
         vmcs::write(field::VM_ENTRY_INTR_INFO, 0);
+        let (io_bitmap_a, io_bitmap_b) = super::io::bitmaps();
+        vmcs::write(field::IO_BITMAP_A, io_bitmap_a);
+        vmcs::write(field::IO_BITMAP_B, io_bitmap_b);
         vmcs::write(field::MSR_BITMAP, build_msr_bitmap());
         vmcs::write(field::EPT_POINTER, self.ept.lock().eptp());
 

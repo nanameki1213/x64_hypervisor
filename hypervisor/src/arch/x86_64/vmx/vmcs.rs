@@ -35,6 +35,8 @@ pub mod field {
     pub const HOST_GS_SELECTOR: u64 = 0x0c0a;
     pub const HOST_TR_SELECTOR: u64 = 0x0c0c;
     // 64bit control
+    pub const IO_BITMAP_A: u64 = 0x2000;
+    pub const IO_BITMAP_B: u64 = 0x2002;
     pub const MSR_BITMAP: u64 = 0x2004;
     pub const EPT_POINTER: u64 = 0x201a;
     // 64bit read-only
