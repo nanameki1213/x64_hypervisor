@@ -85,5 +85,5 @@ Linux x86 boot protocol（`Documentation/arch/x86/boot.rst`）の **64bit エン
 ## 今のところの制限・課題
 
 - HV のログ用シリアル（COM2、`0x2f8`〜`0x2ff`）は I/O ビットマップで捕捉し、管理 VM には「デバイスなし」に見せる（読むと全ビット 1、書き込みは捨てる。`vmx/io.rs`）。ACPI（DSDT）には COM2 が残っているので Linux はそのポートを調べるが、UART が見つからないので ttyS にはならない。起動テストでも確認している
-- ACPI テーブルは書き換えずにそのまま渡している（#10）
+- ACPI テーブルは、DMAR を XSDT / RSDT から取り除く（[vtd.md](vtd.md)）ほかは書き換えずに渡している
 - VMX の制御で有効にできなかった命令（RDTSCP / RDPID、INVPCID、XSAVES、WAITPKG）は CPUID でも隠している（`exit::handle_cpuid`）。隠さないと Linux がそれを使って #UD になる

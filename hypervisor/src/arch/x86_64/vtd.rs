@@ -10,7 +10,10 @@
 //!   そのユニットの配下にないデバイスの entry は使われないだけなので、device scope は読まない
 //! - レジスタの仕様は Intel VT-d の仕様書（Chapter 11）に従う
 
-use acpi::{DRHD_INCLUDE_PCI_ALL, Dmar, DmarEntry, Xsdt};
+use acpi::{
+    AcpiTableHeader, DRHD_INCLUDE_PCI_ALL, Dmar, DmarEntry, RootSystemDescriptionPointer, Xsdt,
+    remove_root_table_entry,
+};
 use alloc::vec::Vec;
 use console::println;
 use core::ops::Range;
@@ -264,5 +267,28 @@ fn place_dma_canary() {
     println!(
         "[vtd] DMA canary at {:#x} (value {:#x})",
         page, DMA_CANARY_VALUE
+    );
+}
+
+/// 管理 VM から DMAR を隠す。VT-d は HV が持つので、管理 VM の OS に IOMMU を設定させない。
+/// XSDT と RSDT の両方から DMAR のエントリを取り除く（OS によってはどちらかしか見ない）
+///
+/// # Safety
+/// `rsdp` と、それが指す XSDT / RSDT と DMAR が、書き込めるメモリ上にあること
+pub unsafe fn hide_dmar(rsdp: &RootSystemDescriptionPointer, xsdt: &Xsdt) {
+    let Some(dmar) = (unsafe { xsdt.find::<Dmar>() }) else {
+        return;
+    };
+    let dmar = dmar as *const Dmar as u64;
+    let xsdt_ptr = xsdt as *const Xsdt as *mut AcpiTableHeader;
+    let in_xsdt = unsafe { remove_root_table_entry(xsdt_ptr, 8, dmar) };
+    let rsdt = rsdp.rsdt_address as u64;
+    let in_rsdt =
+        rsdt != 0 && unsafe { remove_root_table_entry(rsdt as *mut AcpiTableHeader, 4, dmar) };
+    println!(
+        "[vtd] DMAR at {:#x} hidden from the management VM (removed from{}{})",
+        dmar,
+        if in_xsdt { " XSDT" } else { "" },
+        if in_rsdt { " RSDT" } else { "" }
     );
 }

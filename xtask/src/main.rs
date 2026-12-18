@@ -477,7 +477,8 @@ fn test() -> Result<(), DynError> {
     // 管理 VM のシェルが起動したら、VT-d が HV のメモリへの DMA を止めること（--iommu のとき）と、
     // poweroff で QEMU が正常に終了することを確かめる
     let result = match result {
-        Ok(true) if opts.iommu => check_dma_blocked(&mut child)
+        Ok(true) if opts.iommu => check_dmar_hidden()
+            .and_then(|()| check_dma_blocked(&mut child))
             .and_then(|()| check_poweroff(&mut child))
             .map(|()| true),
         Ok(true) => check_poweroff(&mut child).map(|()| true),
@@ -701,6 +702,22 @@ fn dump_qemu_threads(pid: u32) {
             read("syscall")
         );
     }
+}
+
+/// 管理 VM の Linux が DMAR を見つけていないこと（HV が XSDT / RSDT から取り除く）を確かめる。
+/// Linux は起動時に ACPI のテーブルを `ACPI: <シグネチャ> ...` として一覧に出す
+fn check_dmar_hidden() -> Result<(), String> {
+    let guest =
+        String::from_utf8_lossy(&fs::read(project_root().join(GUEST_LOG)).unwrap_or_default())
+            .into_owned();
+    if let Some(line) = guest.lines().find(|l| l.contains("ACPI: DMAR")) {
+        return Err(format!(
+            "the management VM found the DMAR table: {}",
+            line.trim()
+        ));
+    }
+    eprintln!("管理 VM から DMAR が見えていないことを確認しました");
+    Ok(())
 }
 
 /// 管理 VM のシェルで edu-dma-test（linux/edu-dma-test）を実行し、edu デバイスの DMA で

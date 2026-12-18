@@ -361,3 +361,49 @@ impl Dmar {
         })
     }
 }
+
+/// テーブルのチェックサムを、全バイトの和が 0 になるように設定し直す
+///
+/// # Safety
+/// `header` が書き込めるメモリ上の ACPI テーブルを指していること
+pub unsafe fn update_checksum(header: *mut AcpiTableHeader) {
+    unsafe {
+        (*header).checksum = 0;
+        let bytes = core::slice::from_raw_parts(header as *const u8, (*header).length as usize);
+        let sum = bytes.iter().fold(0u8, |sum, &b| sum.wrapping_add(b));
+        (*header).checksum = 0u8.wrapping_sub(sum);
+    }
+}
+
+/// RSDT（エントリ 4 バイト）か XSDT（8 バイト）から、`target` を指すエントリを取り除き、
+/// 長さとチェックサムを直す。取り除いたら true
+///
+/// # Safety
+/// `root` が書き込めるメモリ上の RSDT / XSDT を指していること
+pub unsafe fn remove_root_table_entry(
+    root: *mut AcpiTableHeader,
+    entry_size: usize,
+    target: u64,
+) -> bool {
+    unsafe {
+        let base = root as *mut u8;
+        let header_size = core::mem::size_of::<AcpiTableHeader>();
+        let count = ((*root).length as usize).saturating_sub(header_size) / entry_size;
+        let entry = |i: usize| {
+            let p = base.add(header_size + i * entry_size);
+            match entry_size {
+                4 => core::ptr::read_unaligned(p as *const u32) as u64,
+                _ => core::ptr::read_unaligned(p as *const u64),
+            }
+        };
+        let Some(index) = (0..count).find(|&i| entry(i) == target) else {
+            return false;
+        };
+        // 後ろのエントリを詰める
+        let at = base.add(header_size + index * entry_size);
+        core::ptr::copy(at.add(entry_size), at, (count - index - 1) * entry_size);
+        (*root).length -= entry_size as u32;
+        update_checksum(root);
+        true
+    }
+}
