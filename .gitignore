@@ -34,4 +34,5 @@ OVMF_VARS.fd
 trace.log
 hypervisor.log
 guest.log
+qemu-monitor.sock
 /build
