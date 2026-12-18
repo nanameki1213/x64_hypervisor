@@ -457,6 +457,7 @@ fn test() -> Result<(), DynError> {
         }
         if start.elapsed() > timeout {
             dump_qemu_state();
+            dump_qemu_threads(child.id());
             break Err(format!(
                 "timed out after {}s ({})",
                 timeout.as_secs(),
@@ -655,6 +656,39 @@ fn dump_qemu_state() {
         .filter(|l| !l.contains("(qemu)"))
     {
         eprintln!("{}", line);
+    }
+}
+
+/// QEMU の各スレッドが何を待っているかを出す（QEMU 自体が止まっていて、モニタが応答しない場合のため）。
+/// `wchan` はカーネル内で待っている関数、`syscall` は実行中のシステムコール（番号と引数）
+fn dump_qemu_threads(pid: u32) {
+    eprintln!("---- QEMU threads (pid {}) ----", pid);
+    let Ok(tasks) = fs::read_dir(format!("/proc/{}/task", pid)) else {
+        eprintln!("(QEMU has exited)");
+        return;
+    };
+    for task in tasks.flatten() {
+        let path = task.path();
+        let read = |name: &str| {
+            fs::read_to_string(path.join(name))
+                .map(|s| s.trim().to_string())
+                .unwrap_or_else(|e| format!("({})", e))
+        };
+        // stat の 3 番目の欄（コマンド名の括弧の後）が状態（R / S / D など）
+        let stat = read("stat");
+        let state = stat
+            .rsplit_once(')')
+            .and_then(|(_, rest)| rest.split_whitespace().next())
+            .unwrap_or("?")
+            .to_string();
+        eprintln!(
+            "  tid {} {:<16} state={} wchan={} syscall={}",
+            task.file_name().to_string_lossy(),
+            read("comm"),
+            state,
+            read("wchan"),
+            read("syscall")
+        );
     }
 }
 
